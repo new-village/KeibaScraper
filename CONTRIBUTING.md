@@ -48,10 +48,13 @@ or replace published files. A fresh manual run only tests the selected revision.
 
 ## Monthly JRA check
 
-**Actions → JRA health check** runs on the first of each month at 09:17 JST.
-It checks a known race, its result, all eight odds markets and the winner's
-pedigree and history. It checks a weekend entry when available. A missing card
-is a skip. A failure opens a tracking issue unless one is already open.
+**Actions → JRA health check** runs on the second Saturday of each month at
+09:17 JST. On other Saturdays only the calendar job runs. Manual runs on
+`main` bypass the date check.
+
+The check covers a known race, its result, all eight odds markets and the
+winner's pedigree and history. It also checks Saturday's entries when
+available. A failure opens a tracking issue unless one is already open.
 Re-run the check on `main` after recovery and close the issue once it passes.
 
 For a local live check, run `python -m checks.healthcheck` sparingly.

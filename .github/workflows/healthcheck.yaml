@@ -2,7 +2,7 @@ name: JRA health check
 
 on:
   schedule:
-    - cron: "17 0 1 * *" # First day of each month, 09:17 JST
+    - cron: "17 0 * * 6" # Saturdays at 09:17 JST. Only the second Saturday contacts JRA.
   workflow_dispatch:
 
 permissions:
@@ -12,8 +12,24 @@ permissions:
 concurrency: jra-health-check
 
 jobs:
-  check:
+  calendar:
     if: github.ref == 'refs/heads/main'
+    permissions: {}
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.date.outputs.due }}
+    steps:
+      - name: Allow the second Saturday in Japan or a manual check
+        id: date
+        run: |
+          read -r weekday day <<< "$(TZ=Asia/Tokyo date '+%u %-d')"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || (( weekday == 6 && day >= 8 && day <= 14 )); then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: calendar
+    if: needs.calendar.outputs.due == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
