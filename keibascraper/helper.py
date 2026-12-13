@@ -4,8 +4,10 @@ import json
 import os
 import re
 from datetime import datetime
-from bs4 import Tag
 from functools import lru_cache
+from typing import Optional
+
+from bs4 import Tag
 
 from .errors import ConfigError
 
@@ -57,33 +59,21 @@ def formatter(pattern, target, var_type):
         return None
 
 
-def time_to_seconds(time_str):
-    """
-    Convert a time string into seconds.
-
-    Parameters:
-        time_str (str): Time string in the format 'M:S.F' or 'H:M:S.F'.
-
-    Returns:
-        float or None: Time in seconds, or None if input is invalid.
-    """
-    if not time_str:
+def time_to_seconds(time_str: Optional[Tag]) -> Optional[str]:
+    """Convert a time cell (seconds, M:SS or H:MM:SS) for the numeric formatter."""
+    if time_str is None:
         return None
-
-    parts = time_str.text.split(':')
-    try:
-        if len(parts) == 3:
-            hours, minutes, seconds = parts
-            return str(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
-        elif len(parts) == 2:
-            minutes, seconds = parts
-            return str(int(minutes) * 60 + float(seconds))
-        elif len(parts) == 1:
-            return parts[0]
-        else:
-            return None  # Invalid fromat
-    except (ValueError, TypeError):
-        return None  # failure to transform
+    text = time_str.get_text(strip=True)
+    if not re.fullmatch(r"(?:[0-9]+:){0,2}[0-9]+(?:\.[0-9]+)?", text):
+        return None
+    parts = text.split(":")
+    if len(parts) == 1:
+        return text
+    minutes, seconds = int(parts[-2]), float(parts[-1])
+    if seconds >= 60 or (len(parts) == 3 and minutes >= 60):
+        return None
+    hours = int(parts[0]) if len(parts) == 3 else 0
+    return str(hours * 3600 + minutes * 60 + seconds)
 
 
 def zero_suppress(value):
@@ -117,21 +107,21 @@ def get_weather(soup: Tag) -> str:
     icon = soup.select_one(".Icon_Weather")
     if icon:
         label = icon.get("aria-label") or icon.get("title")
-        if label:
+        if isinstance(label, str) and label:
             return label
     return soup.get_text(strip=True)
 
 
-def get_title(soup: Tag) -> str:
-    """ description
-    """
-    return soup.get("title") if soup is not None else None
+def get_title(soup: Optional[Tag]) -> Optional[str]:
+    """Return the title attribute, if present."""
+    value = soup.get("title") if soup is not None else None
+    return value if isinstance(value, str) else None
 
 
-def get_url(soup: Tag) -> str:
-    """ description
-    """
-    return soup.get("href") if soup is not None else None
+def get_url(soup: Optional[Tag]) -> Optional[str]:
+    """Return the link target, if present."""
+    value = soup.get("href") if soup is not None else None
+    return value if isinstance(value, str) else None
 
 
 def count_tr(soup: Tag) -> int:
@@ -142,7 +132,7 @@ def count_tr(soup: Tag) -> int:
     return len(soup.select("tr")) - 1
 
 
-def create_uid(race_id, horse_number):
+def create_uid(race_id: Optional[str], horse_number: Optional[int]) -> Optional[str]:
     """
     Create a unique identifier by combining race ID and horse number.
 
@@ -172,6 +162,14 @@ def set_diff_times(records):
         row["diff_time"] = None if winner_time is None or time is None else time - winner_time
 
 
+def normalize_race_name(name: Optional[str]) -> Optional[str]:
+    """Strip an edition prefix and a recognized grade, preserving other qualifiers."""
+    if name is None:
+        return None
+    name = re.sub(r"^第[0-9０-９]+回\s*", "", name.strip())
+    return re.sub(r"\s*[(（](?:J\.?\s*G|Jpn|G)(?:I{1,3}|[1-3ⅠⅡⅢ])[)）]$", "", name)
+
+
 def convert_type(type_abbr):
     """
     Convert race type abbreviation to full form.
@@ -186,7 +184,7 @@ def convert_type(type_abbr):
     return type_dict.get(type_abbr, type_abbr)
 
 
-def classify_length(length):
+def classify_length(length: Optional[int]) -> Optional[str]:
     """
     Classify race length into predefined categories.
 
@@ -225,7 +223,7 @@ def concat(*args):
     return ''.join(map(str, args))
 
 
-def fmt_date(date_str):
+def fmt_date(date_str: Optional[str]) -> Optional[str]:
     """
     Format a date string from 'YYYYMMDD' to 'YYYY-MM-DD'.
 
@@ -257,7 +255,7 @@ def load_config(data_type):
     return config
 
 
-def create_table_sql(data_type=None):
+def create_table_sql(data_type: Optional[str] = None) -> str:
     """Generate a SQLite table using the column constraints."""
     if data_type is None:
         raise ValueError("Data type is not specified.")
@@ -273,7 +271,7 @@ def create_table_sql(data_type=None):
     return f"CREATE TABLE IF NOT EXISTS {data_type} ({', '.join(definitions)});"
 
 
-def create_index_sql(data_type=None):
+def create_index_sql(data_type: Optional[str] = None) -> str:
     """Generate SQLite indexes for columns marked db_index."""
     if data_type not in ("entry", "result", "history", "odds"):
         raise ValueError(f"Unexpected data type: {data_type}")

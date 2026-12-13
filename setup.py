@@ -7,7 +7,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name='keibascraper',
-    version='3.2.1',
+    version='3.2.2',
     author='new-village',
     url='https://github.com/new-village/KeibaScraper',
     description='keibascraper is a simple scraping library for netkeiba.com',
@@ -16,7 +16,7 @@ setup(
     install_requires=['requests', 'beautifulsoup4', 'soupsieve', 'jq', 'curl_cffi'],
     packages=find_packages(),
     package_data={
-        'keibascraper': ['config/*.json'],
+        'keibascraper': ['config/*.json', 'py.typed'],
         'test': ['fixtures/*.html', 'fixtures/*.json'],
     },
 )

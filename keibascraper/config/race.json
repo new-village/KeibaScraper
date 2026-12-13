@@ -118,9 +118,10 @@
         },{
             "col_name" : "max_prize",
             "alias": "最高賞金",
+            "description": "First advertised base prize (10,000 JPY)",
             "selector" : "div.RaceData02",
             "var_type" : "real",
-            "reg" : "本賞金:(\\d+)"
+            "reg" : "本賞金[:：]\\s*(\\d+(?:\\.\\d+)?)"
         }
     ]
 }

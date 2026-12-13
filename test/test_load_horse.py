@@ -134,7 +134,7 @@ class TestHorseLoader(unittest.TestCase):
             'rap_time': 147.8,
             'passage_rank': None,
             'last_3f': None,
-            'weight': None,
+            'weight': 430,  # The results table lists the weight without a change.
             'weight_diff': None,
             'prize': 0
         }

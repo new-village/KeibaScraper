@@ -30,6 +30,29 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --upgrade setuptools wheel
           python -m pip install -e .
+
       - name: Test with unittest
+        if: matrix.python-version != '3.13'
+        run: python -m unittest
+
+      - name: Run offline tests with branch coverage
+        if: matrix.python-version == '3.13'
         run: |
-          python -m unittest
+          python -m pip install 'coverage>=7.6,<8' mypy types-requests
+          python -m coverage run --source=keibascraper --branch -m unittest
+          python -m coverage html
+          python -m coverage report --precision=2 --show-missing --fail-under=90
+
+      - name: Save coverage report
+        if: always() && matrix.python-version == '3.13' && hashFiles('htmlcov/index.html') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-coverage
+          path: htmlcov/
+          retention-days: 14
+
+      - name: Check public types and schema documentation
+        if: matrix.python-version == '3.13'
+        run: |
+          python -m mypy keibascraper checks/typing_api.py
+          python -m checks.schema_docs

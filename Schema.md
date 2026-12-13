@@ -1,5 +1,16 @@
 ## Database Schema
 
+The tables below list columns in the order used by the returned dictionaries
+and `create_table_sql()`. IDs are strings. Missing data may be `None`.
+Relationships describe application-level joins, not SQLite foreign key constraints.
+Use `race.id` for race identity. Source names may vary across pages.
+`normalize_race_name()` removes common edition and grade labels for display.
+
+All weights are in kg, distances in metres, finish times and margins in seconds,
+and prizes in units of 10,000 JPY. Dates are `YYYY-MM-DD`. The history of a
+horse can include later races. Only use information available as of prediction time.
+
+
 ### `race` Table
 This table stores information about each race, including its details such as location, date, and conditions.
 
@@ -10,23 +21,23 @@ This table stores information about each race, including its details such as loc
 | race_name        | TEXT         |                    | Name of the race               |
 | race_date        | TEXT         |                    | Date of the race               |
 | race_time        | TEXT         |                    | Time of the race               |
-| type             | TEXT         |                    | Type of the race               |
+| type             | TEXT         |                    | Surface or discipline (芝, ダート, 障害)               |
 | length           | INTEGER      |                    | Distance of the race in meters |
 | length_class     | TEXT         |                    | Classification by race length  |
 | handed           | TEXT         |                    | Direction of the race course   |
 | weather          | TEXT         |                    | Weather during the race        |
 | condition        | TEXT         |                    | Track condition                |
 | place            | TEXT         |                    | Location of the race           |
-| course           | TEXT         |                    | Type of course (e.g., turf)    |
+| course           | TEXT         |                    | Place + surface + metres (e.g. 東京ダート1600)    |
 | round            | INTEGER      |                    | Round number                   |
 | days             | INTEGER      |                    | Day of the racing event        |
 | head_count       | INTEGER      |                    | Number of participating horses |
-| max_prize        | REAL         |                    | Maximum prize money for the race |
+| max_prize        | REAL         |                    | Entry: advertised first prize. Result: winner’s recorded prize. |
 
-**Foreign Keys:**
+**Relationships**
 - `id` = `entry.race_id`
 - `id` = `result.race_id`
-- `id` = `history.race_id` (conditional: `history.horse_id` used)
+- `id` = `history.race_id`
 
 ---
 
@@ -49,7 +60,7 @@ This table contains information about each horse, including its ancestry details
 | m_mother_id      | TEXT         |                    | Identifier for maternal grandmother |
 | m_mother_name    | TEXT         |                    | Name of maternal grandmother    |
 
-**Foreign Keys:**
+**Relationships**
 - `id` = `entry.horse_id`
 - `id` = `history.horse_id`
 
@@ -60,15 +71,14 @@ This table records historical race details for each horse, including their perfo
 
 | Column Name      | Data Type    | Key Type           | Description                     |
 |------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the history |
-| horse_id         | TEXT         | Foreign Key        | Identifier for the horse        |
+| horse_id         | TEXT         | Join key        | Identifier for the horse        |
 | race_date        | TEXT         |                    | Date of the race               |
 | place            | TEXT         |                    | Location of the race           |
 | round            | INTEGER      |                    | Round number                   |
 | days             | INTEGER      |                    | Day of the racing event        |
 | weather          | TEXT         |                    | Weather during the race        |
 | race_number      | INTEGER      |                    | Number of the race             |
-| race_id          | TEXT         | Foreign Key        | Identifier for the race         |
+| race_id          | TEXT         | Join key        | Identifier for the race         |
 | race_name        | TEXT         |                    | Name of the race               |
 | head_count       | INTEGER      |                    | Number of participating horses |
 | bracket          | INTEGER      |                    | Bracket number                 |
@@ -79,21 +89,22 @@ This table records historical race details for each horse, including their perfo
 | jockey_id        | TEXT         |                    | Identifier for the jockey       |
 | jockey_name      | TEXT         |                    | Name of the jockey             |
 | burden           | REAL         |                    | Weight burden carried by the horse |
-| type             | TEXT         |                    | Type of the race               |
+| type             | TEXT         |                    | Surface or discipline (芝, ダート, 障害)               |
 | length           | INTEGER      |                    | Distance of the race in meters |
 | length_class     | TEXT         |                    | Classification by race length  |
-| course           | TEXT         |                    | Type of course (e.g., turf)    |
+| course           | TEXT         |                    | Place + surface + metres (e.g. 東京ダート1600)    |
 | condition        | TEXT         |                    | Track condition                |
 | rap_time         | REAL         |                    | Race time of the horse         |
 | passage_rank     | TEXT         |                    | Passage rank during the race   |
 | last_3f          | REAL         |                    | Time for the last 3 furlongs   |
 | weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Weight difference before the race |
-| prize            | REAL         |                    | Prize money earned             |
+| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
+| prize            | REAL         |                    | Prize earned, defaults to 0.0 when missing             |
+| id               | TEXT         | Primary Key        | Unique identifier for the history |
 
-**Foreign Keys:**
+**Relationships**
 - `horse_id` = `horse.id`
-- `race_id` = `race.id` (conditional: `race.race_date > history.race_date`)
+- `race_id` = `race.id`
 
 ---
 
@@ -102,8 +113,7 @@ This table contains the final results of races, including the positions of each 
 
 | Column Name      | Data Type    | Key Type           | Description                     |
 |------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the result |
-| race_id          | TEXT         | Foreign Key        | Identifier for the race         |
+| race_id          | TEXT         | Join key        | Identifier for the race         |
 | rank             | INTEGER      |                    | Final rank of the horse        |
 | bracket          | INTEGER      |                    | Bracket number                 |
 | horse_number     | INTEGER      |                    | Horse number                   |
@@ -119,12 +129,13 @@ This table contains the final results of races, including the positions of each 
 | passage_rank     | TEXT         |                    | Passage rank during the race   |
 | last_3f          | REAL         |                    | Time for the last 3 furlongs   |
 | weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Weight difference before the race |
+| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
 | trainer_id       | TEXT         |                    | Identifier for the trainer      |
 | trainer_name     | TEXT         |                    | Name of the trainer            |
-| prize            | REAL         |                    | Prize money earned             |
+| prize            | REAL         |                    | Prize earned, defaults to 0.0 when missing             |
+| id               | TEXT         | Primary Key        | Unique identifier for the result |
 
-**Foreign Keys:**
+**Relationships**
 - `race_id` = `race.id`
 - `id` = `entry.id`
 - `id` = `odds.id`
@@ -136,11 +147,10 @@ This table records entries of horses in races, including their assigned numbers 
 
 | Column Name      | Data Type    | Key Type           | Description                     |
 |------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the entry |
-| race_id          | TEXT         | Foreign Key        | Identifier for the race         |
+| race_id          | TEXT         | Join key        | Identifier for the race         |
 | bracket          | INTEGER      |                    | Bracket number                 |
 | horse_number     | INTEGER      |                    | Horse number                   |
-| horse_id         | TEXT         | Foreign Key        | Identifier for the horse        |
+| horse_id         | TEXT         | Join key        | Identifier for the horse        |
 | horse_name       | TEXT         |                    | Name of the horse              |
 | gender           | TEXT         |                    | Gender of the horse            |
 | age              | INTEGER      |                    | Age of the horse               |
@@ -150,12 +160,13 @@ This table records entries of horses in races, including their assigned numbers 
 | trainer_id       | TEXT         |                    | Identifier for the trainer      |
 | trainer_name     | TEXT         |                    | Name of the trainer            |
 | weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Weight difference before the race |
+| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
+| id               | TEXT         | Primary Key        | Unique identifier for the entry |
 
-**Foreign Keys:**
+**Relationships**
 - `race_id` = `race.id`
 - `horse_id` = `horse.id`
-- `horse_id` = `history.horse_id` (conditional: `race.race_date > history.race_date`)
+- `horse_id` = `history.horse_id`
 - `id` = `result.id`
 - `id` = `odds.id`
 
@@ -166,14 +177,14 @@ This table contains odds information for horses in races.
 
 | Column Name      | Data Type    | Key Type           | Description                     |
 |------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the odds  |
-| race_id          | TEXT         | Foreign Key        | Identifier for the race         |
+| race_id          | TEXT         | Join key        | Identifier for the race         |
 | horse_number     | INTEGER      |                    | Horse number                   |
 | win              | REAL         |                    | Win odds for the horse         |
 | show_min         | REAL         |                    | Minimum show odds for the horse |
 | show_max         | REAL         |                    | Maximum show odds for the horse |
+| id               | TEXT         | Primary Key        | Unique identifier for the odds  |
 
-**Foreign Keys:**
+**Relationships**
 - `race_id` = `race.id`
 - `id` = `entry.id`
 - `id` = `result.id`

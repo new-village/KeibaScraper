@@ -26,19 +26,19 @@
             "alias": "単勝",
             "selector": ".[\"1\"] // {} | to_entries[] | [.key, .value[0]]",
             "var_type": "real",
-            "reg": "\\d+.?\\d?"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "show_min",
             "alias": "複勝（最小）",
             "selector": ".[\"2\"] // {} | to_entries[] | [.key, .value[0]]",
             "var_type": "real",
-            "reg": "\\d+.?\\d?"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "show_max",
             "alias": "複勝（最大）",
             "selector": ".[\"2\"] // {} | to_entries[] | [.key, .value[1]]",
             "var_type": "real",
-            "reg": "\\d+.?\\d?"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "id", 
             "primary_key": true,

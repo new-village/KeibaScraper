@@ -3,6 +3,7 @@
 import inspect
 import re
 from string import Formatter
+from typing import Any, Dict
 
 import jq
 import soupsieve
@@ -106,11 +107,12 @@ def _check_function(spec, registry, available, path):
         raise ConfigError(f"{path}: invalid arguments for {name}") from exc
 
 
-def validate_config(config, name="config"):
+def validate_config(config: Dict[str, Any], name: str = "config") -> None:
     """Raise ConfigError with a field path if a decoded JSON definition is invalid."""
     _require(isinstance(config, dict), name, "expected an object")
     prop, columns = config.get("property"), config.get("columns")
-    _require(isinstance(prop, dict), name, "missing property")
+    if not isinstance(prop, dict):
+        raise ConfigError(f"{name}: missing property")
     mode = prop.get("mode")
     _require(mode in ("html", "json"), name, "invalid mode")
     _require(set(prop) <= {"entry", "url", "mode", "selector", "validator", "row_key"},
@@ -125,7 +127,8 @@ def validate_config(config, name="config"):
     _selector(prop.get("selector"), mode, f"{name}.property.selector")
     if mode == "html":
         _selector(prop.get("validator"), mode, f"{name}.property.validator")
-    _require(isinstance(columns, list) and columns, name, "expected nonempty columns")
+    if not isinstance(columns, list) or not columns:
+        raise ConfigError(f"{name}: expected nonempty columns")
     seen = set()
     sql_names = set()
     for i, col in enumerate(columns):

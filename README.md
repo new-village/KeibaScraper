@@ -6,6 +6,8 @@
 **keibascraper** is a Python library designed to parse data from [netkeiba.com](https://www.netkeiba.com/), a prominent Japanese horse racing website. It allows users to programmatically extract detailed information about races, entries, results, odds, and horses. Please note that depending on your usage, this may impose a significant load on netkeiba.com.
 
 
+[日本語ガイド](https://github.com/new-village/KeibaScraper/blob/v3.2.2/README.ja.md)
+
 ## Table of Contents
 
 - [Features](#features)
@@ -41,7 +43,7 @@ keibascraper is available on PyPI and can be installed using pip:
 $ python -m pip install keibascraper
 ```
 
-**Supported Python Versions**: keibascraper officially supports Python 3.8 and above.
+GitHub Actions runs the test suite on Python 3.10 through 3.13.
 
 ## Dependencies
 
@@ -53,71 +55,94 @@ $ python -m pip install keibascraper
 
 ## Usage
 
-To use keibascraper, import the library and use the `load` function to fetch and parse data from netkeiba.com. The `load` function requires two parameters: the data type and the entity ID.
+Pass IDs as strings to preserve leading zeros. A race or horse profile comes
+back in a one-element list. Each row is a plain dictionary. The examples below
+use the 2012 Arima Kinen and Gold Ship.
 
 ### Loading Entry Data (出走データ)
 
 ```python
->>> import keibascraper
->>> race, entry = keibascraper.load("entry", "201206050810")
->>> print(race)
-[{'race_id': '201206050810', 'race_number': 10, 'race_name': '有馬記念', ... }]
->>> print(entry)
-[{'bracket': 7, 'horse_number': 13, 'horse_name': 'ゴールドシップ', ...}, {...}, ...]
+import keibascraper as ks
 
+races, entries = ks.load("entry", "201206050810")
+print(races[0]["id"], races[0]["race_date"])  # 201206050810 2012-12-23
+for runner in entries:
+    print(runner["horse_number"], runner["horse_name"], runner["weight"])
 ```
+
+A missing `weight` or `weight_diff` is `None`. A missing weight alone cannot
+distinguish a pending announcement from a scratched runner or missing source data.
 
 ### Loading Result Data (結果データ)
 
 ```python
->>> import keibascraper
->>> race, entry = keibascraper.load("result", "201206050810")
->>> print(race)
-[{'race_id': '201206050810', 'race_number': 10, 'race_name': '有馬記念', ... }]
->>> print(entry)
-[{'rank': 1, 'horse_name': 'ゴールドシップ', 'rap_time': 151.9,...}, {...}, ...]
+import keibascraper as ks
+
+races, results = ks.load("result", "201206050810")
+winner = next(row for row in results if row["rank"] == 1)
+print(races[0]["id"], winner["horse_name"])  # 201206050810 ゴールドシップ
+print(ks.normalize_race_name(races[0]["race_name"]))  # 有馬記念
 ```
 
 ### Loading Odds Data (オッズデータ)
 
 ```python
->>> import keibascraper
->>> odds = keibascraper.load("odds", "201206050810")
->>> print(odds)
-[{'horse_number': 13, 'win': 2.7, 'show_min': 1.3, 'show_max': 1.5, ...}, {...}, ...]
+import keibascraper as ks
+
+odds = ks.load("odds", "201206050810")
+runner = next(row for row in odds if row["horse_number"] == 13)
+print(runner["win"], runner["show_min"], runner["show_max"])  # 2.7 1.3 1.5
 ```
 
 ### Loading Horse Data (血統データ/出走履歴データ)
 
 ```python
->>> import keibascraper
->>> horse, result = keibascraper.load("horse", "2009102739")
->>> print(horse)
-[{'horse_id': '2009102739', 'father_name': 'ステイゴールド', ... }]
->>> print(result)
-[{'race_date': '20151227', 'race_name': '有馬記念', 'rank': 8, ...}, {...}, ...]
+import keibascraper as ks
+
+horses, history = ks.load("horse", "2009102739")
+print(horses[0]["id"], horses[0]["father_name"])  # 2009102739 ステイゴールド
+print(history[0]["race_date"])  # 2015-12-27
 ```
 
-### Missing data and race results (3.1.7)
+### Reading records in 3.2.2
 
-- Odds are matched by horse number. A runner listed in only one market has `None` for the missing prices.
-- In results, `diff_time` is the time in seconds behind the winner of that race. It is `None` if the winner's time or the runner's time is unavailable.
-- A runner's composite `id` is `None` if the race ID or horse number is missing. Check for this before storing the row under a primary key.
+- Both `ks.load()` and `Client.load()` expose typed dictionary keys to editors.
+  The return types are `(list[Race], list[Entry])`, `(list[Race], list[Result])`,
+  `list[Odds]` or `(list[Horse], list[History])`. See the [column reference](https://github.com/new-village/KeibaScraper/blob/v3.2.2/Schema.md).
+- Use `races[0]["id"]` to join on a runner's `race_id`. Use `horses[0]["id"]`
+  to join on `horse_id`. Dates use `YYYY-MM-DD` and times such as `rap_time`
+  and `diff_time` are in seconds.
+- `race_name` preserves the source label. For display, `normalize_race_name()`
+  removes a leading edition and a trailing grade, e.g. `第57回有馬記念(GI)`
+  becomes `有馬記念`. The same name can refer to multiple races. Join by ID.
+- Prize amounts use units of 10,000 yen. `max_prize` on the entry page is
+  the first advertised base prize. On the result page it is the amount
+  recorded for the winner. Keep these separate when building pre-race
+  features. A missing runner prize still defaults to `0.0`.
+- In 3.2.2, history uses the same surface labels as race records
+  (`芝`, `ダート`, `障害`). This also changes abbreviated course strings such as
+  `東京ダ1600` to `東京ダート1600`. Existing stored rows are unchanged.
+- A runner's `id` combines the race ID and two-digit horse number. It can be
+  `None` when a component is missing. Missing odds or a time difference
+  without both finishing times are also `None`.
 
 ### Bulk Data Loading
 
-To load multiple races in bulk, you can use the `race_list` function to retrieve a list of race IDs for a specific year and month.
+`race_list(year, month)` expands each scheduled meeting day into candidate IDs
+for races 1–12. A candidate may have no published result. Process one race at
+a time to keep memory use bounded.
 
 ```python
-import keibascraper
+import keibascraper as ks
 
-# Get list of race IDs for July 2022
-race_ids = keibascraper.race_list(2022, 7)
-
-# Loop through race IDs and load entry data
-for race_id in race_ids:
-    race_info, entry_list = keibascraper.load("entry", race_id)
-    # Process the data as needed
+with ks.Client() as client:
+    for race_id in client.race_list(2025, 1):
+        try:
+            races, results = client.load("result", race_id)
+        except ks.DataNotFoundError:
+            print("No result", race_id)
+            continue
+        print(races[0]["id"], len(results))  # Save each race here.
 ```
 
 ### Reusing a client (3.2.1)
@@ -193,24 +218,20 @@ the directory untouched. Cache storage failures raise `ks.CacheError`.
   such as HTTP 403, certificate errors and parse failures are not retried.
   Exhausted requests raise `ks.FetchError` with the original cause.
 
-### Create table query generation for SQLite
+### SQLite tables and indexes
 
-The `create_table_sql` function generates an SQL query string for creating a table in an SQLite database. The table structure is dynamically defined based on the configuration file corresponding to the provided `data_type` like `race`, `entry`, `result` and etc. This function ensures that the table is created only if it does not already exist and uses the configured primary key.
-
-```python
->>> import keibascraper
->>> query = keibascraper.create_table_sql("entry")
->>> print(query)
-CREATE TABLE IF NOT EXISTS entry (bracket text, ... weight_diff integer);
-```
-
-### SQLite indexes
-
-After creating the tables, use the same connection to create their indexes.
+`create_table_sql()` and `create_index_sql()` return SQL strings. For example,
+the first two entry columns are `race_id TEXT` and `bracket INTEGER`.
 
 ```python
+import sqlite3
+import keibascraper as ks
+
+connection = sqlite3.connect(":memory:")
 for table in ("entry", "result", "history"):
-    connection.executescript(keibascraper.create_index_sql(table))
+    connection.execute(ks.create_table_sql(table))
+    connection.executescript(ks.create_index_sql(table))
+connection.close()
 ```
 
 As of 3.1.7, index names include the table name (e.g. `idx_result_race_id`).
@@ -334,7 +355,9 @@ instead of exiting the Python process.
 
 Run `python -m unittest` for offline checks, including small synthetic HTML
 and JSON fixtures for all loaders and in-memory SQLite tests. The default CI
-job runs these checks. To include network-dependent tests, run
+job runs these checks. Python 3.13 also checks the API with mypy and requires
+at least 90% combined statement and branch coverage. Download the
+`offline-coverage` artifact for line-level details. To include network-dependent tests, run
 `KEIBASCRAPER_LIVE_TESTS=1 python -m unittest` from the repository root.
 
 ## Contributing

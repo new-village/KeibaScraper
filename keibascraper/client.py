@@ -4,16 +4,19 @@ import math
 import time
 from contextlib import ExitStack
 from email.utils import parsedate_to_datetime
+from os import PathLike
+from typing import Any, Dict, List, Literal, Optional, Tuple, Type, Union, overload
 
 import requests
 
 from .cache import DEFAULT_TTL, ResponseCache
 from .errors import FetchError
+from .records import EntryData, HorseData, LoadData, OddsData, ResultData
 from .load import (DEFAULT_HEADERS, HTTP_ERRORS, CalendarLoader, _create_session,
                    _loader_for, _response_text, browser_requests)
 
-_TRANSIENT = (requests.Timeout, requests.ConnectionError)
-_TLS_ERRORS = (requests.exceptions.SSLError,)
+_TRANSIENT: Tuple[Type[Exception], ...] = (requests.Timeout, requests.ConnectionError)
+_TLS_ERRORS: Tuple[Type[Exception], ...] = (requests.exceptions.SSLError,)
 if browser_requests is not None:
     _TRANSIENT += (browser_requests.exceptions.Timeout, browser_requests.exceptions.ConnectionError)
     _TLS_ERRORS += (browser_requests.exceptions.SSLError,)
@@ -49,7 +52,9 @@ class Client:
     to store successful responses and cache_ttl to override individual lifetimes.
     """
 
-    def __init__(self, *, cache_dir=None, cache_ttl=None, interval=2.5, retries=2, timeout=20):
+    def __init__(self, *, cache_dir: Optional[Union[str, PathLike]] = None,
+                 cache_ttl: Optional[Dict[str, float]] = None, interval: float = 2.5,
+                 retries: int = 2, timeout: float = 20) -> None:
         self.interval = _seconds(interval, "interval")
         self.timeout = _seconds(timeout, "timeout")
         if self.timeout == 0:
@@ -70,7 +75,7 @@ class Client:
         self._cache = ResponseCache(cache_dir, ttl) if cache_dir is not None else None
         if self._cache is not None:
             self._resources.callback(self._cache.close)
-        self._sessions = {}
+        self._sessions: Dict[bool, Any] = {}
         self._next_request = 0.0
         self._closed = False
 
@@ -78,29 +83,45 @@ class Client:
         if self._closed:
             raise RuntimeError("Client is closed")
 
-    def __enter__(self):
+    def __enter__(self) -> "Client":
         self._ensure_open()
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         """Release all connections. Safe to call repeatedly."""
         self._closed = True
         self._resources.close()
 
-    def load(self, data_type, entity_id, *, force_refresh=False):
+    @overload
+    def load(self, data_type: Literal["entry"], entity_id: str, *, force_refresh: bool = False) -> EntryData: ...
+
+    @overload
+    def load(self, data_type: Literal["result"], entity_id: str, *, force_refresh: bool = False) -> ResultData: ...
+
+    @overload
+    def load(self, data_type: Literal["horse"], entity_id: str, *, force_refresh: bool = False) -> HorseData: ...
+
+    @overload
+    def load(self, data_type: Literal["odds"], entity_id: str, *, force_refresh: bool = False) -> OddsData: ...
+
+    @overload
+    def load(self, data_type: str, entity_id: str, *, force_refresh: bool = False) -> LoadData: ...
+
+    def load(self, data_type: str, entity_id: str, *, force_refresh: bool = False) -> LoadData:
         """Like keibascraper.load, with shared sessions and optional caching."""
         self._ensure_open()
         return _loader_for(data_type)(entity_id, self, force_refresh).load()
 
-    def race_list(self, year, month, *, force_refresh=False):
+    def race_list(self, year: Union[int, str], month: Union[int, str],
+                  *, force_refresh: bool = False) -> List[str]:
         """Return race IDs for a month, using the same cache and request policy."""
         self._ensure_open()
         return CalendarLoader(year, month, self, force_refresh).load()
 
-    def clear_cache(self, data_type=None, entity_id=None):
+    def clear_cache(self, data_type: Optional[str] = None, entity_id: Optional[str] = None) -> int:
         """Delete all, one type, or one entity's pages. Return the number deleted."""
         self._ensure_open()
         if data_type is not None and data_type not in DEFAULT_TTL:

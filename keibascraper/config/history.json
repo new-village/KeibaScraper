@@ -90,7 +90,7 @@
             "alias": "単勝オッズ",
             "selector": "td:nth-of-type(10)",
             "var_type": "real",
-            "reg": "\\d+.?\\d?"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "popularity",
             "alias": "人気順",
@@ -121,11 +121,12 @@
             "alias": "斤量",
             "selector": "td:nth-of-type(14)",
             "var_type": "real",
-            "reg": "\\d+.?\\d?"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "type",
             "alias": "コース種別",
             "selector": "td:nth-of-type(15)",
+            "post_func": {"name": "convert_type", "args": ["type"]},
             "var_type": "text",
             "reg": "[芝ダ障]"
         },{
@@ -158,7 +159,7 @@
             "selector": "td:nth-of-type(19)",
             "pre_func": {"name": "time_to_seconds", "args": ["rap_time"]},
             "var_type": "real",
-            "reg": "(\\d+.\\d+)"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "passage_rank",
             "alias": "通過順",
@@ -170,26 +171,26 @@
             "alias": "後3F",
             "selector": "td:nth-last-of-type(6)",
             "var_type": "real",
-            "reg": "(\\d+.\\d+)"
+            "reg": "\\d+(?:\\.\\d+)?"
         },{
             "col_name": "weight",
             "alias": "馬体重",
             "selector": "td:nth-last-of-type(5)",
             "var_type": "integer",
-            "reg": "(\\d+)\\([+-]?\\d*\\)"
+            "reg": "^(\\d{3,4})(?:\\(|$)"
         },{
             "col_name": "weight_diff",
             "alias": "増減",
             "selector": "td:nth-last-of-type(5)",
             "var_type": "integer",
-            "reg": "\\d+\\(([+-]?\\d+)\\)"
+            "reg": "\\(([+-]?\\d+)\\)"
         },{
             "col_name": "prize",
             "alias": "賞金（万円）",
             "selector": "td:nth-last-of-type(1)",
-            "default": 0,
+            "default": 0.0,
             "var_type": "real",
-            "reg": "\\d+,\\d+.\\d+|\\d+.\\d+"
+            "reg": "^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$"
         },{
             "col_name": "id",
             "primary_key": true,

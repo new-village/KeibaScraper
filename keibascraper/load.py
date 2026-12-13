@@ -2,20 +2,24 @@
 
 import random
 import time
+from types import ModuleType
+from typing import List, Literal, Optional, Tuple, Type, Union, overload
 
 import requests
 from bs4 import UnicodeDammit
 
+browser_requests: Optional[ModuleType]
 try:
     from curl_cffi import requests as browser_requests
 except ImportError:  # pragma: no cover - optional transport dependency may be absent
     browser_requests = None
 
 from .errors import FetchError
+from .records import EntryData, HorseData, LoadData, OddsData, ResultData
 from .helper import load_config
 from .parse import parse_html, parse_json
 
-HTTP_ERRORS = (requests.RequestException,)
+HTTP_ERRORS: Tuple[Type[Exception], ...] = (requests.RequestException,)
 if browser_requests is not None:
     HTTP_ERRORS += (browser_requests.exceptions.RequestException,)
 
@@ -35,7 +39,27 @@ DEFAULT_HEADERS = {
 }
 
 
-def load(data_type, entity_id):
+@overload
+def load(data_type: Literal["entry"], entity_id: str) -> EntryData: ...
+
+
+@overload
+def load(data_type: Literal["result"], entity_id: str) -> ResultData: ...
+
+
+@overload
+def load(data_type: Literal["horse"], entity_id: str) -> HorseData: ...
+
+
+@overload
+def load(data_type: Literal["odds"], entity_id: str) -> OddsData: ...
+
+
+@overload
+def load(data_type: str, entity_id: str) -> LoadData: ...
+
+
+def load(data_type: str, entity_id: str) -> LoadData:
     """
     Load data from netkeiba.com based on the specified data type and entity ID.
     """
@@ -61,7 +85,7 @@ def _loader_for(data_type):
     return loader_class
 
 
-def race_list(year: int, month: int) -> list:
+def race_list(year: Union[int, str], month: Union[int, str]) -> List[str]:
     """ collect arguments race id. """
     calc = CalendarLoader(year, month)
     return calc.load()
