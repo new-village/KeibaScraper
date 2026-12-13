@@ -98,16 +98,16 @@ def _horse(row: Tag, rid: str, entry: bool, last_3f: bool) -> Runner:
     frame = row.select_one("td.waku img")
     result["horse_id"] = horse_id(name)
     result["horse_name"] = text(name, "a") or text(name) or None
-    result["owner"] = text(cell, ".owner") or None
-    result["breeder"] = text(cell, ".breeder") or None
     result["horse_number"] = integer(text(row, "td.num"))
     result["bracket"] = integer(str(frame.get("alt"))) if frame else integer(text(row, "td.waku"))
     result["sex"] = sex_age[1] if sex_age else None
     result["age"] = int(sex_age[2]) if sex_age else None
     result["burden"] = decimal(text(row, "td.jockey .weight" if entry else "td.weight"))
     result["win_popularity"] = integer(text(row, "td.horse .pop_rank" if entry else "td.pop"))
-    result["pre_rating"] = integer(text(row, "td.jockey .rating .num"))
-    result["rating"] = integer(text(row, "td.rat"))
+    if entry:
+        result["pre_rating"] = integer(text(row, "td.jockey .rating .num"))
+    else:
+        result["rating"] = integer(text(row, "td.rat"))
     result["margin"] = text(row, "td.margin") or None
     result["estimated_last_3f"] = decimal(text(row, "td.f_time")) if last_3f else None
     result["corner_positions"] = [

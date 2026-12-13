@@ -26,7 +26,6 @@ _HISTORY_FIELDS = {
     "h_weight",
     "time",
     "rate",
-    "horse",
 }
 
 
@@ -83,7 +82,6 @@ def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runn
     row["win_popularity"] = integer(values["pop"])
     row["burden"] = decimal(values["weight"])
     row["rating"] = integer(values["rate"])
-    row["opponent_name"] = values["horse"].strip("()（）") or None
     return race, row
 
 

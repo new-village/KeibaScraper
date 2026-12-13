@@ -32,6 +32,7 @@ class Records(unittest.TestCase):
             self.assertEqual(race["distance_m"], 1400)
         for row in before + after:
             self.assertEqual(row.keys(), ks.Runner.__required_keys__)
+            self.assertTrue({"owner", "breeder", "opponent_name"}.isdisjoint(row))
             self.assertEqual(row["sex"], "牝")
             self.assertEqual(row["age"], 2)
         self.assertIsNone(entry["payouts"])
@@ -45,14 +46,30 @@ class Records(unittest.TestCase):
         self.assertEqual(before[0]["trainer_name"], "石橋 守")
         self.assertEqual(before[0]["trainer_id"], "01140")
         self.assertEqual(before[0]["jockey_id"], "01037")
-        self.assertEqual(before[0]["owner"], "松本 好隆")
-        self.assertEqual(before[0]["breeder"], "(善)橋本牧場")
-        self.assertIsNone(after[0]["owner"])
         self.assertEqual(before[0]["weight_diff"], -2)
         self.assertEqual(after[0]["finish_time_sec"], 86.0)
         self.assertEqual(after[0]["corner_positions"][0], {"corner": 3, "position": 3})
         self.assertEqual(after[1]["status"], "中止")
         self.assertIsNone(after[1]["rank"])
+
+    def test_ratings_have_different_sources(self, request):
+        entry = fixture("entry").replace(
+            '<td class="jockey">',
+            '<td class="jockey"><div class="rating"><span class="num">116</span></div>',
+            1,
+        )
+        result = fixture("result").replace(
+            '<td class="pop">1</td>', '<td class="pop">1</td><td class="rat">120</td>', 1
+        )
+        request.side_effect = [entry, result]
+        _, before = ks.load("entry", RID)
+        _, after = ks.load("result", RID)
+        self.assertEqual(before[0]["pre_rating"], 116)
+        self.assertIsNone(before[0]["rating"])
+        self.assertIsNone(after[0]["pre_rating"])
+        self.assertEqual(after[0]["rating"], 120)
+        self.assertIsNone(before[1]["pre_rating"])
+        self.assertIsNone(after[1]["rating"])
 
     def test_early_entry(self, request):
         body = re.sub(r'<div class="cell weight">508kg.*?</div>', "", fixture("entry"))
@@ -99,6 +116,11 @@ class Records(unittest.TestCase):
         horse, history = ks.load("horse", HID)
         request.assert_called_once()
         self.assertEqual(horse.keys(), ks.Horse.__required_keys__)
+        self.assertEqual(horse["owner"], "(有)サンデーレーシング")
+        self.assertEqual(horse["breeder"], "ノーザンファーム")
+        for _, row in history:
+            self.assertEqual(row.keys(), ks.Runner.__required_keys__)
+            self.assertTrue({"owner", "breeder", "opponent_name"}.isdisjoint(row))
         self.assertEqual(horse["sire_id"], "2012102013")
         self.assertEqual(horse["dam_name"], "ライジングクロス")
         self.assertIsNone(horse["dam_id"])
@@ -111,7 +133,17 @@ class Records(unittest.TestCase):
         self.assertEqual(domestic[1]["race_id"], domestic[0]["race_id"])
         self.assertEqual(domestic[1]["horse_id"], HID)
         self.assertEqual(domestic[1]["rank"], 1)
-        self.assertEqual(domestic[1]["opponent_name"], "マスカレードボール")
+        self.assertEqual(domestic[1]["rating"], 120)
+        self.assertIsNone(domestic[1]["pre_rating"])
+
+    def test_history_without_opponent_column(self, request):
+        request.return_value = fixture("horse")
+        original = ks.load("horse", HID)
+        doc = BeautifulSoup(request.return_value, "html.parser")
+        for cell in doc.select("#race_unit th.horse, #race_unit td.horse"):
+            cell.decompose()
+        request.return_value = str(doc)
+        self.assertEqual(ks.load("horse", HID), original)
 
     def test_history_header_mapping(self, request):
         request.return_value = fixture("horse")

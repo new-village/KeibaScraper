@@ -5,9 +5,13 @@ times use Japan local time. Money in `Prize` is in 10,000 yen, payouts are
 yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds.
 
 - `entry` and `result` return `RaceData = tuple[Race, list[Runner]]`.
+  `pre_rating` is the pre-race rating on a Grade 1 entry. `rating` measures
+  performance in that race and appears in results and horse history when published.
 - `horse` returns `HorseData = tuple[Horse, list[tuple[Race, Runner]]]`.
   A start without a JRA result link keeps its pair and has two null race IDs.
   `Runner.sex` comes from the start, `Horse.sex` from the current profile.
+  `owner` and `breeder` belong to the horse profile only. For other runners,
+  use `load("result", race_id)` when a JRA result is available.
 - `odds` returns `OddsData`. The eight keys also define the `BetType` literals.
   Use the race ID, market and `numbers` for payout matching. Bracket bets use
   frame numbers. Exacta and trifecta preserve finish order. All others use
@@ -99,8 +103,6 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 | `race_id` | `str \| None` |
 | `horse_id` | `str \| None` |
 | `horse_name` | `str \| None` |
-| `owner` | `str \| None` |
-| `breeder` | `str \| None` |
 | `bracket` | `int \| None` |
 | `horse_number` | `int \| None` |
 | `sex` | `str \| None` |
@@ -122,7 +124,6 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 | `corner_positions` | `list[CornerPosition] \| None` |
 | `estimated_last_3f` | `float \| None` |
 | `rating` | `int \| None` |
-| `opponent_name` | `str \| None` |
 
 ## Odds
 

@@ -44,6 +44,8 @@ with ks.Client() as client:
 
 ## Weekend entries and updates
 
+The JRA Grade 1 entry lists a horse’s pre-race best as `pre_rating`. The `rating` in results and horse history measures performance in that race. Both fields are `None` when unavailable.
+
 `entry` and `result` both return `(Race, list[Runner])`. Every field is present. Unpublished values such as body weight are `None`. Call `load("entry", race_id)` again for the latest display. Past entries can expire. Match runners by non-null race and horse IDs, since order and popularity can change.
 
 ```python
@@ -67,6 +69,8 @@ with ks.Client() as client:
 ```
 
 ## Pedigree and starts
+
+**Runner fields removed** — Read `owner` and `breeder` from the current `Horse` profile. The owner may have changed since the race. History no longer returns `opponent_name`. Use `load("result", race_id)` for other runners when a JRA result is available.
 
 Pass a 10-digit `horse_id` from a runner when available. Keep each history pair together. Local and overseas races can have `race_id=None`. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
 

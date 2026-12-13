@@ -70,8 +70,6 @@ class Runner(TypedDict):
     race_id: str | None
     horse_id: str | None
     horse_name: str | None
-    owner: str | None
-    breeder: str | None
     bracket: int | None
     horse_number: int | None
     sex: str | None  # その出走の性齢欄。現在の性別で補完しない
@@ -85,15 +83,14 @@ class Runner(TypedDict):
     weight_diff: int | None
     weight_note: str | None  # 計不など
     win_popularity: int | None
-    pre_rating: int | None
+    pre_rating: int | None  # GⅠ出馬表のプレレーティング
     status: str | None  # 取消、除外、中止、失格など、現在の表示
     rank: int | None
     finish_time_sec: float | None
     margin: str | None  # ハナ、クビ、同着など
     corner_positions: list[CornerPosition] | None
     estimated_last_3f: float | None  # この馬の推定上り（秒）
-    rating: int | None
-    opponent_name: str | None  # 履歴表の1着馬、対象馬が1着なら2着馬
+    rating: int | None  # 結果・出走履歴に掲載された当該レースの評価
 
 
 RaceData = tuple[Race, list[Runner]]
