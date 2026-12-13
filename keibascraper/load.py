@@ -1,7 +1,8 @@
 # load.py
 
-import time
 import random
+import time
+
 import requests
 from bs4 import UnicodeDammit
 
@@ -10,7 +11,13 @@ try:
 except ImportError:  # pragma: no cover - optional transport dependency may be absent
     browser_requests = None
 
-from keibascraper.helper import load_config
+from .errors import FetchError
+from .helper import load_config
+from .parse import parse_html, parse_json
+
+HTTP_ERRORS = (requests.RequestException,)
+if browser_requests is not None:
+    HTTP_ERRORS += (browser_requests.exceptions.RequestException,)
 
 
 DEFAULT_HEADERS = {
@@ -46,7 +53,8 @@ def load(data_type, entity_id):
     loader = loader_class(entity_id)
     return loader.load()
 
-def race_list(year:int, month:int) -> list:
+
+def race_list(year: int, month: int) -> list:
     """ collect arguments race id. """
     calc = CalendarLoader(year, month)
     return calc.load()
@@ -92,8 +100,8 @@ class BaseLoader:
             response = self.session.get(url, headers=headers, timeout=20)
             response.raise_for_status()
             return _response_text(response)
-        except Exception as e:
-            raise RuntimeError(f"Failed to load contents from {url}") from e
+        except HTTP_ERRORS as e:
+            raise FetchError(f"Failed to load contents from {url}") from e
 
     def _referer_for(self, url):
         if 'db.netkeiba.com' in url:
@@ -102,70 +110,42 @@ class BaseLoader:
             return 'https://race.netkeiba.com/'
         return 'https://www.netkeiba.com/'
 
-    def parse_with_error_handling(self, parse_funcs):
-        results = []
-        for parse_func, args in parse_funcs:
-            try:
-                result = parse_func(*args)
-                results.append(result)
-            except RuntimeError as e:
-                raise RuntimeError(f"Failed to parse data for {self.entity_id}: {e}") from e
-        return results
-
 
 class EntryLoader(BaseLoader):
     def load(self):
-        from keibascraper.parse import parse_html
-
         config = load_config('entry')
         url = self.create_url(config['property']['url'])
         content = self.load_contents(url)
 
-        parse_funcs = [
-            (parse_html, ('race', content, self.entity_id)),
-            (parse_html, ('entry', content, self.entity_id))
-        ]
-        race, entry = self.parse_with_error_handling(parse_funcs)
-
-        return race, entry
+        return (
+            parse_html('race', content, self.entity_id),
+            parse_html('entry', content, self.entity_id),
+        )
 
 
 class OddsLoader(BaseLoader):
     def load(self):
-        from keibascraper.parse import parse_json
-
         config = load_config('odds')
         url = self.create_url(config['property']['url'])
         content = self.load_contents(url)
 
-        parse_funcs = [
-            (parse_json, ('odds', content, self.entity_id))
-        ]
-        odds_data, = self.parse_with_error_handling(parse_funcs)
-        return odds_data
+        return parse_json('odds', content, self.entity_id)
 
 
 class ResultLoader(BaseLoader):
     def load(self):
-        from keibascraper.parse import parse_html
-
         config = load_config('result')
         url = self.create_url(config['property']['url'])
         content = self.load_contents(url)
 
-        parse_funcs = [
-            (parse_html, ('race_db', content, self.entity_id)),
-            (parse_html, ('result', content, self.entity_id))
-        ]
-        race, entry = self.parse_with_error_handling(parse_funcs)
-
-        return race, entry
+        return (
+            parse_html('race_db', content, self.entity_id),
+            parse_html('result', content, self.entity_id),
+        )
 
 
 class HorseLoader(BaseLoader):
     def load(self):
-        from keibascraper.parse import parse_html
-
         horse_config = load_config('horse')
         horse_url = self.create_url(horse_config['property']['url'])
         horse_content = self.load_contents(horse_url)
@@ -174,13 +154,10 @@ class HorseLoader(BaseLoader):
         history_url = self.create_url(history_config['property']['url'])
         history_content = self.load_contents(history_url)
 
-        parse_funcs = [
-            (parse_html, ('horse', horse_content, self.entity_id)),
-            (parse_html, ('history', history_content, self.entity_id))
-        ]
-        horse, history = self.parse_with_error_handling(parse_funcs)
-
-        return horse, history
+        return (
+            parse_html('horse', horse_content, self.entity_id),
+            parse_html('history', history_content, self.entity_id),
+        )
 
 
 class CalendarLoader:
@@ -189,9 +166,7 @@ class CalendarLoader:
         self.month = month
 
     def load(self):
-        from keibascraper.parse import parse_html
-
-        url = f"https://sports.yahoo.co.jp/keiba/schedule/monthly?year={self.year}&month={self.month}"
+        url = load_config("cal")["property"]["url"].format(year=self.year, month=self.month)
         content = self.load_contents(url)
         race_ids = parse_html('cal', content)
         return self.expand_race_ids(race_ids)
@@ -204,7 +179,7 @@ class CalendarLoader:
             response.raise_for_status()
             return _response_text(response)
         except requests.RequestException as e:
-            raise RuntimeError(f"Failed to load contents from {url}") from e
+            raise FetchError(f"Failed to load contents from {url}") from e
     
     def expand_race_ids(self, input_data):
         race_ids = []

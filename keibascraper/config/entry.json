@@ -9,6 +9,7 @@
     "columns": [
         {
             "col_name": "race_id", 
+            "db_index": true,
             "alias": "レースID",
             "selector": "null",
             "var_type": "text", 
@@ -27,6 +28,7 @@
             "reg": "\\d+"
         },{
             "col_name": "horse_id",
+            "db_index": true,
             "alias": "馬ID",
             "selector" : "td.HorseInfo a",
             "pre_func": {"name": "get_url", "args": ["horse_id"]},
@@ -100,6 +102,7 @@
             "reg": "([+-]?\\d+)"
         },{
             "col_name": "id", 
+            "primary_key": true,
             "alias": "出馬ID",
             "selector": "null",
             "post_func": {"name": "create_uid", "args": ["race_id", "horse_number"]},

@@ -11,7 +11,7 @@
             "col_name": "race_id", 
             "alias": "レースID",
             "selector": "a",
-            "pre_func": {"name": "get_url", "args": ["race_id"]},
+            "attribute": "href",
             "var_type": "text",
             "reg" : "/keiba/race/list/(\\d{8})"
         }

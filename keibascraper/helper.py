@@ -7,6 +7,8 @@ from datetime import datetime
 from bs4 import Tag
 from functools import lru_cache
 
+from .errors import ConfigError
+
 
 def formatter(pattern, target, var_type):
     """
@@ -218,6 +220,8 @@ def concat(*args):
     Returns:
         str: Concatenated string.
     """
+    if any(value is None for value in args):
+        return None
     return ''.join(map(str, args))
 
 
@@ -231,68 +235,50 @@ def fmt_date(date_str):
     Returns:
         str: Formatted date string in 'YYYY-MM-DD' format.
     """
+    if date_str is None:
+        return None
     return datetime.strptime(date_str, '%Y%m%d').strftime('%Y-%m-%d')
 
 
 @lru_cache(maxsize=None)
 def load_config(data_type):
-    """
-    Load the configuration file for the specified data type.
+    """Load and validate a package configuration once per data type."""
+    from .validation import validate_config
 
-    Parameters:
-        data_type (str): Type of data to load configuration for.
-
-    Returns:
-        dict: Configuration dictionary loaded from the JSON file.
-
-    Raises:
-        FileNotFoundError: If the configuration file does not exist.
-        json.JSONDecodeError: If the configuration file contains invalid JSON.
-    """
-    base_dir = os.path.dirname(__file__)
-    config_path = os.path.join(base_dir, 'config', f'{data_type}.json')
-    with open(config_path, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    if not isinstance(data_type, str) or not re.fullmatch(r"[a-z_]+", data_type):
+        raise ConfigError(f"Invalid configuration name: {data_type}")
+    config_path = os.path.join(os.path.dirname(__file__), "config", f"{data_type}.json")
+    try:
+        with open(config_path, encoding="utf-8") as stream:
+            config = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Cannot read {data_type}.json: {exc}") from exc
+    validate_config(config, data_type)
+    return config
 
 
 def create_table_sql(data_type=None):
-    """ 
-    Generates a CREATE TABLE SQL statement for SQLite3 based on the configuration file.
-    
-    :param data_type: A string that identifies the data type such as ENTRY, ODDS, RACE, RESULT, etc.
-    :return: A string containing the CREATE TABLE SQL statement.
-    """
-    # Validate arguments
+    """Generate a SQLite table using the column constraints."""
     if data_type is None:
-        raise SystemExit("Data type is not specified.")
-
-    # Load configuration file
-    columns = load_config(data_type)["columns"]
-    keys = [column["col_name"] for column in columns]
-    types = [column["var_type"] for column in columns]
-
-    # Create column definitions
-    cols = []
-    for k, v in zip(keys, types):
-        col_def = f"{k} {v}"
-        # Add "PRIMARY KEY" string if the column name is "id"
-        if k.lower() == "id":
-            col_def += " PRIMARY KEY"
-        cols.append(col_def)
-
-    cols_str = ", ".join(cols)
-
-    return f"CREATE TABLE IF NOT EXISTS {data_type} ({cols_str});"
+        raise ValueError("Data type is not specified.")
+    definitions = []
+    for col in load_config(data_type)["columns"]:
+        name = col["col_name"]
+        definition = f"{name} {col['var_type']}"
+        if col.get("primary_key", name == "id"):
+            definition += " PRIMARY KEY"
+        if not col.get("nullable", True):
+            definition += " NOT NULL"
+        definitions.append(definition)
+    return f"CREATE TABLE IF NOT EXISTS {data_type} ({', '.join(definitions)});"
 
 
 def create_index_sql(data_type=None):
-    """Build table-specific SQLite indexes without colliding across tables."""
-    if data_type == "odds":
-        return ""
-    if data_type not in ("entry", "result", "history"):
+    """Generate SQLite indexes for columns marked db_index."""
+    if data_type not in ("entry", "result", "history", "odds"):
         raise ValueError(f"Unexpected data type: {data_type}")
-
+    names = (col["col_name"] for col in load_config(data_type)["columns"] if col.get("db_index"))
     return " ".join(
         f"CREATE INDEX IF NOT EXISTS idx_{data_type}_{column} ON {data_type} ({column});"
-        for column in ("race_id", "horse_id")
+        for column in names
     )

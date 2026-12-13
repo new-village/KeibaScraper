@@ -9,6 +9,7 @@
     "columns": [
         {
             "col_name": "id", 
+            "primary_key": true,
             "alias": "レースID",
             "selector": "null",
             "var_type": "text", 
@@ -75,7 +76,7 @@
             "alias": "馬場",
             "selector" : "dl.racedata dd p span",
             "var_type" : "text",
-            "reg" : "良|稍|稍重|重|不良"
+            "reg" : "不良|稍重|稍|重|良"
         },{
             "col_name" : "place",
             "alias": "会場",

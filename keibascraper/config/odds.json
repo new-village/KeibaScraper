@@ -17,6 +17,7 @@
         },{
             "col_name": "horse_number",
             "alias": "馬番",
+            "nullable": false,
             "selector": "null",
             "var_type": "integer",
             "reg": "\\d+"
@@ -40,6 +41,7 @@
             "reg": "\\d+.?\\d?"
         },{
             "col_name": "id", 
+            "primary_key": true,
             "alias": "オッズID",
             "selector": "null",
             "post_func": {"name": "create_uid", "args": ["race_id", "horse_number"]},

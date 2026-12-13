@@ -9,6 +9,7 @@
     "columns": [
         {
             "col_name": "horse_id",
+            "db_index": true,
             "alias": "馬ID",
             "selector": "null",
             "var_type": "text",
@@ -53,6 +54,7 @@
             "reg": "\\d+"
         },{
             "col_name": "race_id",
+            "db_index": true,
             "alias": "レースID",
             "selector": "td:nth-of-type(5) a",
             "pre_func": {"name": "get_url", "args": ["race_id"]},
@@ -149,7 +151,7 @@
             "alias": "馬場",
             "selector": "td:nth-of-type(17)",
             "var_type": "text",
-            "reg": "良|稍|稍重|重|不良"
+            "reg": "不良|稍重|稍|重|良"
         },{
             "col_name": "rap_time",
             "alias": "タイム",
@@ -185,11 +187,12 @@
             "col_name": "prize",
             "alias": "賞金（万円）",
             "selector": "td:nth-last-of-type(1)",
-            "post_func": {"name": "zero_fill", "args": ["prize"]},
+            "default": 0,
             "var_type": "real",
             "reg": "\\d+,\\d+.\\d+|\\d+.\\d+"
         },{
             "col_name": "id",
+            "primary_key": true,
             "alias": "出走履歴ID",
             "selector": "null",
             "post_func": {"name": "create_uid", "args": ["race_id", "horse_number"]},

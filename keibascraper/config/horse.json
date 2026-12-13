@@ -9,6 +9,7 @@
     "columns": [
         {
             "col_name": "id",
+            "primary_key": true,
             "alias": "馬ID",
             "selector": "null",
             "var_type": "text",

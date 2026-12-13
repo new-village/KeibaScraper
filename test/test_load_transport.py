@@ -4,6 +4,8 @@ from unittest.mock import Mock, patch
 
 import requests
 
+from keibascraper import FetchError
+
 load_module = importlib.import_module('keibascraper.load')
 BaseLoader = load_module.BaseLoader
 CalendarLoader = load_module.CalendarLoader
@@ -42,13 +44,20 @@ class TestBaseLoaderTransport(unittest.TestCase):
              patch.object(load_module, '_create_session', return_value=session):
             loader = BaseLoader('201206050810')
 
-            with self.assertRaises(RuntimeError) as context:
+            with self.assertRaises(FetchError) as context:
                 loader.load_contents('https://db.netkeiba.com/race/201206050810/')
 
+        self.assertIsInstance(context.exception.__cause__, requests.HTTPError)
         self.assertIn('Failed to load contents from https://db.netkeiba.com/race/201206050810/', str(context.exception))
 
 
 class TestCalendarLoaderTransport(unittest.TestCase):
+    def test_calendar_timeout_is_a_fetch_error(self):
+        with patch.object(load_module.requests, "get", side_effect=requests.Timeout("timeout")):
+            with self.assertRaises(FetchError) as error:
+                CalendarLoader(2025, 2).load()
+        self.assertIsInstance(error.exception.__cause__, requests.Timeout)
+
     def test_calendar_requests_use_browser_headers_and_yahoo_referer(self):
         response = Mock()
         response.text = '<html></html>'

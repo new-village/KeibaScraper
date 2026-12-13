@@ -1,6 +1,6 @@
 # Keiba Scraper
 
-[![Test](https://github.com/new-village/keibascraper/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/new-village/keibascraper/actions/workflows/unittest.yaml)
+[![Test](https://github.com/new-village/keibascraper/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/new-village/keibascraper/actions/workflows/test.yaml)
 [![PyPI](https://badge.fury.io/py/keibascraper.svg)](https://badge.fury.io/py/keibascraper)
 
 **keibascraper** is a Python library designed to parse data from [netkeiba.com](https://www.netkeiba.com/), a prominent Japanese horse racing website. It allows users to programmatically extract detailed information about races, entries, results, odds, and horses. Please note that depending on your usage, this may impose a significant load on netkeiba.com.
@@ -20,6 +20,7 @@
 - [API Reference](#api-reference)
   - [`load` Function](#load-function)
   - [`race_list` Function](#race_list-function)
+- [Configuration and errors in 3.2.0](#configuration-and-errors-in-320)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -29,7 +30,7 @@
 - **Flexible Data Loading**: Supports loading of various data types such as race entries, results, odds, and horse information.
 - **Configurable Parsing**: Utilizes JSON configuration files to define parsing rules, making it easy to adapt to changes in the source website.
 - **Error Handling**: Provides robust error handling to manage network issues and data inconsistencies.
-- **Caching**: Implements caching mechanisms to improve performance and reduce redundant network requests.
+- **Caching**: Caches validated configuration files in memory. Each load still retrieves fresh data.
 
 ## Installation
 
@@ -45,6 +46,8 @@ $ python -m pip install keibascraper
 
 - [requests](https://pypi.org/project/requests/): For handling HTTP requests.
 - [BeautifulSoup4](https://pypi.org/project/beautifulsoup4/): For parsing HTML content.
+- [Soup Sieve](https://pypi.org/project/soupsieve/) for CSS selector validation.
+- [curl_cffi](https://pypi.org/project/curl-cffi/) for HTTP sessions.
 - [jq](https://pypi.org/project/jq/): For parsing JSON content using jq expressions.
 
 ## Usage
@@ -118,7 +121,7 @@ for race_id in race_ids:
 
 ### Create table query generation for SQLite
 
-The `create_table_sql` function generates an SQL query string for creating a table in an SQLite database. The table structure is dynamically defined based on the configuration file corresponding to the provided `data_type` like `race`, `entry`, `result` and etc. This function ensures that the table is created only if it does not already exist and assigns a primary key to the first column.
+The `create_table_sql` function generates an SQL query string for creating a table in an SQLite database. The table structure is dynamically defined based on the configuration file corresponding to the provided `data_type` like `race`, `entry`, `result` and etc. This function ensures that the table is created only if it does not already exist and uses the configured primary key.
 
 ```python
 >>> import keibascraper
@@ -173,6 +176,92 @@ keibascraper.race_list(year, month)
 - **Returns**:
   - A list of race IDs (list).
 
+
+## Configuration and errors in 3.2.0
+
+Each JSON file under `keibascraper/config/` defines one response or table.
+The loader validates a definition on first use and caches it. To check an edited
+definition from a source checkout without making a network request, run
+
+```python
+import json
+from pathlib import Path
+import keibascraper as ks
+
+path = Path("keibascraper/config/race.json")
+ks.validate_config(json.loads(path.read_text(encoding="utf-8")), path.stem)
+```
+
+Validation checks selector syntax, regular expressions, function names and
+arguments, column references and constraints. It raises `ConfigError` on failure.
+It does not install a new definition or verify a live page.
+
+For a single HTML source use `selector` with an optional `attribute` such as
+`href`, `title` or `text` (the default). Use `sources` for ordered alternatives.
+The weather rule can read an icon label, its title or older inline text.
+
+```json
+{
+  "col_name": "weather",
+  "var_type": "text",
+  "sources": [
+    {"selector": "div.RaceData01 .Icon_Weather", "attribute": "aria-label"},
+    {"selector": "div.RaceData01 .Icon_Weather", "attribute": "title"},
+    {"selector": "div.RaceData01", "attribute": "text"}
+  ],
+  "reg": "晴|曇|小雨|雨|小雪|雪",
+  "nullable": true,
+  "allowed_values": ["晴", "曇", "小雨", "雨", "小雪", "雪"]
+}
+```
+
+The parser uses the first nonempty source that passes extraction and conversion.
+The existing single-selector and registered `pre_func` rules remain supported.
+For derived columns, `post_func` can reference the current column and earlier columns.
+
+| Column option | Effect |
+| --- | --- |
+| `description` | Documents the column without changing the returned record. |
+| `default` | Replaces a missing value after conversion. Zero is preserved. |
+| `nullable` | Defaults to true. False rejects missing values and adds SQL `NOT NULL`. |
+| `allowed_values` | Restricts non-null values after conversion and defaults. |
+| `primary_key` | Marks the SQLite primary key. Defaults to true for `id`. |
+| `db_index` | Includes the column in `create_index_sql()`. |
+
+Existing databases are unchanged. This version also keeps the full `稍重`
+condition when present and returns `None` for an incomplete course.
+
+### Handling failures
+
+All scraper exceptions inherit from `KeibaScraperError` and `RuntimeError`.
+Catch the more specific exceptions first.
+
+```python
+try:
+    race, results = ks.load("result", "202006030711")
+except ks.DataNotFoundError:
+    print("No result for this race")
+except ks.FetchError as exc:
+    print("Request failed", exc)
+except ks.ValidationError as exc:
+    print("Column constraint failed", exc)
+except ks.ParseError as exc:
+    print("Could not parse the response", exc)
+except ks.ConfigError as exc:
+    print("Check the JSON definition", exc)
+```
+
+`DataNotFoundError` and `ValidationError` are subclasses of `ParseError`.
+Unsupported types passed to `load()` still raise `ValueError`.
+Calling `create_table_sql()` without a data type now raises `ValueError`
+instead of exiting the Python process.
+
+### Testing
+
+Run `python -m unittest` for offline checks, including small synthetic HTML
+and JSON fixtures for all loaders and in-memory SQLite tests. The default CI
+job runs these checks. To include network-dependent tests, run
+`KEIBASCRAPER_LIVE_TESTS=1 python -m unittest` from the repository root.
 
 ## Contributing
 
