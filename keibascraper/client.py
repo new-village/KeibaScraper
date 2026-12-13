@@ -167,11 +167,15 @@ class Client:
         for lane in batch:
             self._session(lane)
         self._reserve()
+        # Persist the JST date with the batch so a cache hit after midnight keeps its date.
+        fetched_date = jra.today().strftime("%Y%m%d")
         with ThreadPoolExecutor(max_workers=len(batch)) as pool:
             futures = {
                 lane: pool.submit(self._request, "o", token, lane) for lane, token in batch.items()
             }
-            return {k: f.result() for k, f in futures.items()}
+            pages = {k: f.result() for k, f in futures.items()}
+        pages["_fetched_date"] = fetched_date
+        return pages
 
     def _detail(self, kind: str, rid: str, key: str) -> str:
         screen = "d" if kind == "entry" else "s"

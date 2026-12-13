@@ -3,11 +3,12 @@ import json
 import tempfile
 import threading
 import unittest
-from datetime import time
+from datetime import date, datetime, time
 from typing import get_args
 from unittest.mock import patch
 
 import keibascraper as ks
+from keibascraper.jra import JST
 from keibascraper.odds import parse_odds
 
 RID = "2025060105021211"
@@ -60,6 +61,80 @@ def snapshot():
 
 
 class OddsTest(unittest.TestCase):
+    def setUp(self):
+        today = patch("keibascraper.jra.today", return_value=date(2025, 6, 1))
+        self.today = today.start()
+        self.addCleanup(today.stop)
+
+    def test_other_day_uses_midnight_for_all_markets(self):
+        pages = snapshot()
+        with patch.object(ks.Client, "_request", side_effect=lambda screen, token, lane: pages[lane]):
+            for day in (date(2025, 5, 31), date(2025, 6, 2)):
+                self.today.return_value = day
+                data = ks.load("odds", RID)
+                self.assertEqual(data["source_time"], time(0, 0))
+                for kind in get_args(ks.BetType):
+                    self.assertTrue(all(row["source_time"] == time(0, 0) for row in data[kind]))
+
+    def test_explicit_odds_dates_override_fetch_date(self):
+        pages = snapshot()
+        for line in (
+            "前日18時00分現在オッズ",
+            "前日最終オッズ",
+            "5月31日（土曜）18時00分現在オッズ",
+            "2024年6月1日18時00分現在オッズ",
+        ):
+            with self.subTest(line=line):
+                pages["1"] = snapshot()["1"].replace("13時41分現在オッズ", line)
+                data = parse_odds(pages, RID)
+                self.assertEqual(data["win"][0]["source_time"], time(0, 0))
+                self.assertEqual(data["source_time"], time(13, 42))
+        self.today.return_value = date(2025, 6, 2)
+        pages["1"] = snapshot()["1"].replace("13時41分", "2025年6月1日13時41分")
+        data = parse_odds(pages, RID)
+        self.assertEqual(data["win"][0]["source_time"], time(13, 41))
+        self.assertEqual(data["source_time"], time(0, 0))
+
+    def test_historical_final_and_advance_times(self):
+        self.today.return_value = date(2026, 1, 1)
+        pages = {
+            code: html.replace("13時41分現在", "最終").replace("13時42分現在", "最終")
+            for code, html in snapshot().items()
+        }
+        data = parse_odds(pages, RID)
+        self.assertEqual(data["win"][0]["source_time"], time(15, 40))
+        self.assertEqual(data["source_time"], time(15, 40))
+        self.today.return_value = date(2025, 5, 31)
+        advance = parse_odds(pages, RID)
+        self.assertEqual(advance["source_time"], time(0, 0))
+        self.assertEqual(advance["trifecta"][0]["source_time"], time(0, 0))
+
+    def test_cached_odds_keep_original_jst_date(self):
+        pages = snapshot()
+        with (
+            tempfile.TemporaryDirectory() as d,
+            ks.Client(cache_dir=d, cache_ttl={"odds": 60}, interval=0) as client,
+            patch.object(client, "_request", side_effect=lambda screen, token, lane: pages[lane]) as req,
+        ):
+            self.today.return_value = date(2025, 5, 31)
+            before = client.load("odds", RID)
+            self.assertEqual(before["source_time"], time(0, 0))
+            self.today.return_value = date(2025, 6, 1)
+            self.assertEqual(client.load("odds", RID), before)
+            self.assertEqual(req.call_count, 7)
+            refreshed = client.load("odds", RID, force_refresh=True)
+            self.assertEqual(refreshed["source_time"], time(13, 42))
+            self.assertEqual(req.call_count, 14)
+
+            # A pre-upgrade cache has only the SQLite timestamp, in seconds since the epoch.
+            fetched = datetime(2025, 6, 1, 0, 5, tzinfo=JST).timestamp()
+            client._cache.db.execute(
+                "UPDATE responses SET body=?, fetched=?", (json.dumps(pages), fetched)
+            )
+            with patch("keibascraper.cache.time.time", return_value=fetched + 5):
+                self.assertEqual(client.load("odds", RID), refreshed)
+            self.assertEqual(req.call_count, 14)
+
     def test_not_yet_on_sale(self):
         pages = {code: HEAD + "発売前</div>" for code in "1345678"}
         data = parse_odds(pages, RID)
@@ -111,20 +186,29 @@ class OddsTest(unittest.TestCase):
         self.assertEqual(data["win"][0]["source_time"], time(13, 41))
         self.assertEqual(data["wide"][0]["source_time"], time(13, 42))
 
-    def test_snapshot_time_tie_and_missing_times(self):
+    def test_snapshot_time_tie_and_final_markets(self):
         pages = snapshot()
         for code in ("3", "4", "5", "7", "8"):
-            pages[code] = pages[code].replace("13時42分現在オッズ", "最終オッズ")
-        # Win and place together tie exacta. Missing times do not vote.
+            pages[code] = HEAD + "発売対象外</div>"
+        # Win and place together tie exacta. Market order breaks the tie.
         self.assertEqual(parse_odds(pages, RID)["source_time"], time(13, 41))
         pages["1"] = pages["1"].replace("13時41分現在オッズ", "最終オッズ")
-        self.assertEqual(parse_odds(pages, RID)["source_time"], time(13, 42))
-        pages["6"] = pages["6"].replace("13時42分現在オッズ", "最終オッズ")
-        final = parse_odds(pages, RID)
-        self.assertEqual(final["source_time"], time(15, 40))
-        self.assertEqual(final["race_id"], RID)
-        for market in get_args(ks.BetType):
-            self.assertTrue(all(row["source_time"] is None for row in final[market]))
+        mixed = parse_odds(pages, RID)
+        self.assertEqual(mixed["win"][0]["source_time"], time(15, 40))
+        self.assertEqual(mixed["exacta"][0]["source_time"], time(13, 42))
+        self.assertEqual(mixed["source_time"], time(15, 40))
+
+    def test_final_time_for_every_selection(self):
+        for label in ("最終オッズ", "確定オッズ", "15時38分最終オッズ"):
+            with self.subTest(label=label):
+                pages = {
+                    code: html.replace("13時41分現在オッズ", label).replace("13時42分現在オッズ", label)
+                    for code, html in snapshot().items()
+                }
+                final = parse_odds(pages, RID)
+                self.assertEqual(final["source_time"], time(15, 40))
+                for market in get_args(ks.BetType):
+                    self.assertEqual({row["source_time"] for row in final[market]}, {time(15, 40)})
 
     def test_final_snapshot_without_start_time(self):
         pages = {
@@ -133,9 +217,14 @@ class OddsTest(unittest.TestCase):
             .replace("15時40分", "未定")
             for code, html in snapshot().items()
         }
-        self.assertIsNone(parse_odds(pages, RID)["source_time"])
+        missing = parse_odds(pages, RID)
+        self.assertIsNone(missing["source_time"])
+        self.assertIsNone(missing["win"][0]["source_time"])
         pages["3"] = pages["3"].replace("未定", "15時45分")
-        self.assertEqual(parse_odds(pages, RID)["source_time"], time(15, 45))
+        final = parse_odds(pages, RID)
+        self.assertEqual(final["source_time"], time(15, 45))
+        for market in get_args(ks.BetType):
+            self.assertEqual({row["source_time"] for row in final[market]}, {time(15, 45)})
 
     def test_unavailable_and_final(self):
         pages = snapshot()
@@ -143,8 +232,9 @@ class OddsTest(unittest.TestCase):
         pages["1"] = pages["1"].replace("13時41分現在オッズ", "最終オッズ").replace("3.0", "取消")
         data = parse_odds(pages, RID)
         self.assertEqual(data["bracket"], [])
+        self.assertEqual(data["source_time"], time(13, 42))
         self.assertEqual(data["win"][0]["odds_note"], "取消")
-        self.assertIsNone(data["win"][0]["source_time"])
+        self.assertEqual(data["win"][0]["source_time"], time(15, 40))
 
     def test_unexpected_redirect(self):
         pages = snapshot()

@@ -102,13 +102,13 @@ class Odds(TypedDict):
     odds: float | None  # 複勝・ワイドでは None
     odds_min: float | None  # 複勝・ワイドのみ
     odds_max: float | None  # 複勝・ワイドのみ
-    source_time: time | None  # JRAの表示時刻（日本時間）
+    source_time: time | None  # 前日以前は00:00、当日はJRA更新時刻、最終は発走時刻（日本時間）
     odds_note: str | None  # 買い目に対する倍率以外の表示
 
 
 class OddsData(TypedDict):
     race_id: str  # 全買い目に共通のレースID。発売前でも取得可能
-    source_time: time | None  # 更新時刻の最頻値。時刻のない最終オッズは発走時刻
+    source_time: time | None  # 全買い目のsource_timeの最頻値。発売前はNone
     win: list[Odds]
     place: list[Odds]
     bracket: list[Odds]

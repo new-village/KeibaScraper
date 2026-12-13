@@ -87,9 +87,24 @@ for race, row in history:
 
 One call starts seven requests together. Win and place share a page. The market keys are `win`, `place`, `bracket`, `quinella`, `wide`, `exacta`, `trio` and `trifecta`. Unoffered markets have empty lists. A failed page fails the entire call.
 
-`odds["race_id"]` is the common race ID, even before betting opens. `odds["source_time"]` is the most frequent update time across all rows. Each timed row counts once. Ties go to the first time in the market order above. If final odds have no update times, the snapshot uses the race start time shown by JRA. It returns `None` before betting opens or when neither time is available. To iterate over just the eight markets, use `typing.get_args(ks.BetType)`.
+`odds["race_id"]` is the common race ID, even before betting opens. Use `typing.get_args(ks.BetType)` to iterate over the eight markets. Each row has a `numbers` tuple, the same as a payout. Place and wide use `odds_min` and `odds_max`. Other markets use `odds`.
 
-Each row has a `numbers` tuple, the same as a payout. Place and wide use `odds_min` and `odds_max`. Other markets use `odds`. Each row’s `source_time` is JRA's update time as a naive `datetime.time` (JST), or `None` for final odds without a time. Record your own observation date if comparing snapshots.
+### Sorting odds by time
+
+`source_time` is a time of day in Japan (a naive `datetime.time`). Sort by this field within each race, market and selection.
+
+| Stage | Each row in `Odds` | Snapshot in `OddsData` |
+|---|---|---|
+| Before betting opens | No rows | `None` |
+| Advance odds, before race day | `00:00` | `00:00` |
+| Live odds on race day | JRA update time | Most frequent row time |
+| Final odds | Race start time | Race start time |
+
+For live odds, the scraper compares the displayed update date with the first eight digits of the race ID. A different date or a previous-day label yields `00:00`. When only a clock is shown, the scraper uses the original fetch date in Japan, including for cached pages.
+
+The snapshot counts one vote per selection across all markets, including `00:00`. It ignores `None` and breaks ties in the market order above. If no page shows the race start time, final rows have `None`. A snapshot with no usable times also has `None`.
+
+The start time is a sorting value. It does not tell you when final odds became available. Record your own observation timestamps to distinguish advance quotes or backtest decisions before the start.
 
 ```python
 import keibascraper as ks

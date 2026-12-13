@@ -8,6 +8,7 @@ from typing import get_args
 
 from bs4 import Tag
 
+from . import jra
 from .errors import ParseError
 from .jra import cname, header, page, required, text
 from .parse import clock, selection
@@ -86,6 +87,25 @@ def _expected(kind: BetType, horses: list[int], frames: Counter[int]) -> set[tup
     return set(combinations(sorted(horses), size))
 
 
+def _source_time(line: str, race_date: str, fetched_date: str) -> time | None:
+    """Return midnight for advance odds, the live clock, or None for a final page."""
+    if "前日" in line:
+        return time.min
+    final = "最終" in line or "確定" in line
+    match = re.search(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日", line)
+    if match:
+        update = f"{match[1] or race_date[:4]}{int(match[2]):02}{int(match[3]):02}"
+    elif final and fetched_date >= race_date:
+        # Historical final odds may be retrieved years after the race.
+        return None
+    else:
+        update = fetched_date
+    stamp = None if final else clock(line)
+    if not final and stamp is None:
+        raise ParseError(f"Unrecognized odds time: {line}")
+    return stamp if update == race_date else time.min
+
+
 def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
     # header() verifies every page against rid, so all rows share it even across markets.
     data = OddsData(
@@ -100,12 +120,15 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
         trio=[],
         trifecta=[],
     )
+    fetched_date = pages.get("_fetched_date") or jra.today().strftime("%Y%m%d")
     race_time: time | None = None
     horses: list[int] = []
     frames: Counter[int] = Counter()
     for code in ("1", *_TABLES):
         doc = page(pages[code], "odds", rid)
         race_header = header(doc, rid)
+        if race_time is None:
+            race_time = clock(text(race_header, ".date_line .time"))
         listing = doc.find(id="odds_list")
         tables = listing.find_all("table") if listing else []
         if not tables:
@@ -122,13 +145,9 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
                 continue
             raise ParseError(f"Unexpected win/place page for screen {code}")
         line = text(required(doc, ".refresh_line .time"))
-        stamp = clock(line)
+        stamp = _source_time(line, rid[:8], fetched_date)
         if stamp is None:
-            if "最終" not in line and "確定" not in line:
-                raise ParseError(f"Unrecognized odds time: {line}")
-            # Use the start time only as a snapshot fallback. Keep the page time on each row.
-            if race_time is None:
-                race_time = clock(text(race_header, ".date_line .time"))
+            stamp = race_time
         if code == "1":
             singles = [t for t in tables if "tanpuku" in t.get_attribute_list("class")]
             if len(singles) != 1:
@@ -168,7 +187,16 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
     counts: Counter[time] = Counter()
     for market in _MARKETS:
         rows = data[market]
-        if rows and (stamp := rows[0]["source_time"]) is not None:
+        if not rows:
+            continue
+        stamp = rows[0]["source_time"]
+        if stamp is None and race_time is not None:
+            # A later page supplied the start time missing from this final page.
+            stamp = race_time
+            for row in rows:
+                row["source_time"] = stamp
+        if stamp is not None:
             counts[stamp] += len(rows)
-    data["source_time"] = counts.most_common(1)[0][0] if counts else race_time
+    if counts:
+        data["source_time"] = counts.most_common(1)[0][0]
     return data

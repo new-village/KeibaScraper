@@ -25,14 +25,18 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 - `odds` returns `OddsData` with eight `BetType` market lists, `race_id` and `source_time`.
   All rows share the requested race ID, also returned when every list is empty.
   The snapshot time is the most frequent non-null row time across all markets.
-  Ties follow `BetType` order. If final odds have no update times, the snapshot
-  uses the start time shown by JRA. It stays `None` before betting opens or if
-  the start time is also missing.
+  Ties follow `BetType` order. With no timed rows, the snapshot time is `None`.
+  Before betting opens, all eight lists are empty.
   Use the race ID, market and `numbers` for payout matching. Bracket bets use
   frame numbers. Exacta and trifecta preserve finish order. All others use
   ascending numbers. A single selection is a one-element tuple.
-- Only place and wide use `odds_min` and `odds_max`. Each row retains the
-  JRA update time, or `None` when no clock is displayed on final odds.
+- Only place and wide use `odds_min` and `odds_max`.
+- `Odds.source_time` is a JST sorting value. Advance odds use `time(0, 0)`,
+  which counts toward the snapshot mode. Live odds use the JRA update time
+  when the update date matches `race_id[:8]`, otherwise `time(0, 0)`.
+  Time-only quotes use the original JST fetch date for this comparison.
+  Final odds use the displayed race start time on every row, or `None` if
+  unavailable. This value does not establish when final odds were published.
 - `head_count` counts listed rows on entry/result screens, including
   withdrawals. Horse history uses the count printed in each history row.
   `win_popularity` reflects the screen at the time it was published.

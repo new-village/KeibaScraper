@@ -4,11 +4,13 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable
+from datetime import datetime
 from os import PathLike
 from pathlib import Path
 from typing import TypeVar
 
 from .errors import CacheError, ParseError
+from .jra import JST
 
 T = TypeVar("T")
 Body = TypeVar("Body")
@@ -71,6 +73,11 @@ class ResponseCache:
                             isinstance(cached, dict) and all(isinstance(v, str) for v in cached.values())
                         ):
                             raise ParseError("Invalid cached odds pages")
+                        if kind == "odds" and "_fetched_date" not in cached:
+                            # Older snapshots only have the SQLite insertion timestamp.
+                            cached["_fetched_date"] = datetime.fromtimestamp(row[0], JST).strftime(
+                                "%Y%m%d"
+                            )
                         if kind == "cal" and not (
                             isinstance(cached, list) and all(isinstance(v, str) for v in cached)
                         ):
