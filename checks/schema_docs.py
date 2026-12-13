@@ -1,31 +1,57 @@
-"""Verify the documented column names, order and SQL types against the package."""
+"""Generate and verify the reference from the annotated public records."""
 
-import re
-import sqlite3
+import ast
+import sys
 from pathlib import Path
 
-from keibascraper import create_table_sql
+import keibascraper as ks
+from keibascraper import records
+
+PATH = Path(__file__).resolve().parents[1] / "Schema.md"
+INTRO = """# KeibaScraper 4 record reference
+
+All keys are required. Missing values are `None`. IDs are strings. Dates and
+times use Japan local time. Money in `Prize` is in 10,000 yen, payouts are
+yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds.
+
+- `entry` and `result` return `RaceData = tuple[Race, list[Runner]]`.
+- `horse` returns `HorseData = tuple[Horse, list[tuple[Race, Runner]]]`.
+  A start without a JRA result link keeps its pair and has two null race IDs.
+  `Runner.sex` comes from the start, `Horse.sex` from the current profile.
+- `odds` returns `OddsData`. The eight keys also define the `BetType` literals.
+  Use the race ID, market and `numbers` for payout matching. Bracket bets use
+  frame numbers. Exacta and trifecta preserve finish order. All others use
+  ascending numbers. A single selection is a one-element tuple.
+- Only place and wide use `odds_min` and `odds_max`. `source_time` is the
+  JRA update time, or `None` when no clock is displayed on final odds.
+- `head_count` counts listed rows on entry/result screens, including
+  withdrawals. Horse history uses the count printed in each history row.
+  `win_popularity` reflects the screen at the time it was published.
+- `corner_order` preserves the whole field's notation. `corner_positions`
+  lists the individual runner's positions. Both follow source order.
+"""
 
 
-def main():
-    schema = (Path(__file__).resolve().parents[1] / "Schema.md").read_text(encoding="utf-8")
-    sections = re.split(r"^### `(\w+)` Table$", schema, flags=re.MULTILINE)
-    tables = dict(zip(sections[1::2], sections[2::2]))
-    expected = {"race", "entry", "result", "horse", "history", "odds"}
-    if tables.keys() != expected:
-        raise ValueError(f"Unexpected or missing tables: {tables.keys() ^ expected}")
-    db = sqlite3.connect(":memory:")
-    try:
-        for name, section in tables.items():
-            documented = re.findall(r"^\|\s*(\w+)\s*\|\s*(TEXT|INTEGER|REAL)\s*\|",
-                                    section, re.MULTILINE)
-            db.execute(create_table_sql(name))
-            actual = [(r[1], r[2]) for r in db.execute(f"PRAGMA table_info({name})")]
-            if documented != actual:
-                raise ValueError(f"Update Schema.md for {name}. Expected {actual}, got {documented}")
-    finally:
-        db.close()
+def render():
+    source = Path(records.__file__).read_text(encoding="utf-8")
+    lines = [INTRO]
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        record = getattr(ks, node.name)
+        fields = [field for field in node.body if isinstance(field, ast.AnnAssign)]
+        if [f.target.id for f in fields] != list(record.__annotations__):
+            raise ValueError(node.name)
+        lines.extend([f"## {node.name}", "", "| Key | Python type |", "|---|---|"])
+        for field in fields:
+            annotation = ast.unparse(field.annotation).replace("|", r"\|")
+            lines.append(f"| `{field.target.id}` | `{annotation}` |")
+        lines.append("")
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--write"]:
+        PATH.write_text(render(), encoding="utf-8")
+    elif PATH.read_text(encoding="utf-8") != render():
+        raise SystemExit("Run python -m checks.schema_docs --write to refresh Schema.md")

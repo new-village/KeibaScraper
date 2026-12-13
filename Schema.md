@@ -1,190 +1,171 @@
-## Database Schema
+# KeibaScraper 4 record reference
 
-The tables below list columns in the order used by the returned dictionaries
-and `create_table_sql()`. IDs are strings. Missing data may be `None`.
-Relationships describe application-level joins, not SQLite foreign key constraints.
-Use `race.id` for race identity. Source names may vary across pages.
-`normalize_race_name()` removes common edition and grade labels for display.
+All keys are required. Missing values are `None`. IDs are strings. Dates and
+times use Japan local time. Money in `Prize` is in 10,000 yen, payouts are
+yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds.
 
-All weights are in kg, distances in metres, finish times and margins in seconds,
-and prizes in units of 10,000 JPY. Dates are `YYYY-MM-DD`. The history of a
-horse can include later races. Only use information available as of prediction time.
+- `entry` and `result` return `RaceData = tuple[Race, list[Runner]]`.
+- `horse` returns `HorseData = tuple[Horse, list[tuple[Race, Runner]]]`.
+  A start without a JRA result link keeps its pair and has two null race IDs.
+  `Runner.sex` comes from the start, `Horse.sex` from the current profile.
+- `odds` returns `OddsData`. The eight keys also define the `BetType` literals.
+  Use the race ID, market and `numbers` for payout matching. Bracket bets use
+  frame numbers. Exacta and trifecta preserve finish order. All others use
+  ascending numbers. A single selection is a one-element tuple.
+- Only place and wide use `odds_min` and `odds_max`. `source_time` is the
+  JRA update time, or `None` when no clock is displayed on final odds.
+- `head_count` counts listed rows on entry/result screens, including
+  withdrawals. Horse history uses the count printed in each history row.
+  `win_popularity` reflects the screen at the time it was published.
+- `corner_order` preserves the whole field's notation. `corner_positions`
+  lists the individual runner's positions. Both follow source order.
 
+## Payout
 
-### `race` Table
-This table stores information about each race, including its details such as location, date, and conditions.
+| Key | Python type |
+|---|---|
+| `bet_type` | `BetType` |
+| `numbers` | `tuple[int, ...]` |
+| `payout_yen` | `int` |
+| `popularity` | `int \| None` |
 
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the race |
-| race_number      | INTEGER      |                    | Number of the race             |
-| race_name        | TEXT         |                    | Name of the race               |
-| race_date        | TEXT         |                    | Date of the race               |
-| race_time        | TEXT         |                    | Time of the race               |
-| type             | TEXT         |                    | Surface or discipline (芝, ダート, 障害)               |
-| length           | INTEGER      |                    | Distance of the race in meters |
-| length_class     | TEXT         |                    | Classification by race length  |
-| handed           | TEXT         |                    | Direction of the race course   |
-| weather          | TEXT         |                    | Weather during the race        |
-| condition        | TEXT         |                    | Track condition                |
-| place            | TEXT         |                    | Location of the race           |
-| course           | TEXT         |                    | Place + surface + metres (e.g. 東京ダート1600)    |
-| round            | INTEGER      |                    | Round number                   |
-| days             | INTEGER      |                    | Day of the racing event        |
-| head_count       | INTEGER      |                    | Number of participating horses |
-| max_prize        | REAL         |                    | Entry: advertised first prize. Result: winner’s recorded prize. |
+## Refund
 
-**Relationships**
-- `id` = `entry.race_id`
-- `id` = `result.race_id`
-- `id` = `history.race_id`
+| Key | Python type |
+|---|---|
+| `horse_numbers` | `list[int] \| None` |
+| `bracket_numbers` | `list[int] \| None` |
+| `description` | `str` |
 
----
+## Prize
 
-### `horse` Table
-This table contains information about each horse, including its ancestry details.
+| Key | Python type |
+|---|---|
+| `rank` | `int` |
+| `amount` | `float` |
 
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| id               | TEXT         | Primary Key        | Unique identifier for the horse |
-| father_id        | TEXT         |                    | Identifier for the father horse |
-| father_name      | TEXT         |                    | Name of the father horse        |
-| mother_id        | TEXT         |                    | Identifier for the mother horse |
-| mother_name      | TEXT         |                    | Name of the mother horse        |
-| f_father_id      | TEXT         |                    | Identifier for paternal grandfather |
-| f_father_name    | TEXT         |                    | Name of paternal grandfather    |
-| f_mother_id      | TEXT         |                    | Identifier for paternal grandmother |
-| f_mother_name    | TEXT         |                    | Name of paternal grandmother    |
-| m_father_id      | TEXT         |                    | Identifier for maternal grandfather |
-| m_father_name    | TEXT         |                    | Name of maternal grandfather    |
-| m_mother_id      | TEXT         |                    | Identifier for maternal grandmother |
-| m_mother_name    | TEXT         |                    | Name of maternal grandmother    |
+## CornerOrder
 
-**Relationships**
-- `id` = `entry.horse_id`
-- `id` = `history.horse_id`
+| Key | Python type |
+|---|---|
+| `corner` | `int` |
+| `order` | `str` |
 
----
+## CornerPosition
 
-### `history` Table
-This table records historical race details for each horse, including their performance metrics.
+| Key | Python type |
+|---|---|
+| `corner` | `int` |
+| `position` | `int` |
 
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| horse_id         | TEXT         | Join key        | Identifier for the horse        |
-| race_date        | TEXT         |                    | Date of the race               |
-| place            | TEXT         |                    | Location of the race           |
-| round            | INTEGER      |                    | Round number                   |
-| days             | INTEGER      |                    | Day of the racing event        |
-| weather          | TEXT         |                    | Weather during the race        |
-| race_number      | INTEGER      |                    | Number of the race             |
-| race_id          | TEXT         | Join key        | Identifier for the race         |
-| race_name        | TEXT         |                    | Name of the race               |
-| head_count       | INTEGER      |                    | Number of participating horses |
-| bracket          | INTEGER      |                    | Bracket number                 |
-| horse_number     | INTEGER      |                    | Horse number                   |
-| win_odds         | REAL         |                    | Win odds of the horse          |
-| popularity       | INTEGER      |                    | Popularity rank of the horse   |
-| rank             | INTEGER      |                    | Final rank of the horse        |
-| jockey_id        | TEXT         |                    | Identifier for the jockey       |
-| jockey_name      | TEXT         |                    | Name of the jockey             |
-| burden           | REAL         |                    | Weight burden carried by the horse |
-| type             | TEXT         |                    | Surface or discipline (芝, ダート, 障害)               |
-| length           | INTEGER      |                    | Distance of the race in meters |
-| length_class     | TEXT         |                    | Classification by race length  |
-| course           | TEXT         |                    | Place + surface + metres (e.g. 東京ダート1600)    |
-| condition        | TEXT         |                    | Track condition                |
-| rap_time         | REAL         |                    | Race time of the horse         |
-| passage_rank     | TEXT         |                    | Passage rank during the race   |
-| last_3f          | REAL         |                    | Time for the last 3 furlongs   |
-| weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
-| prize            | REAL         |                    | Prize earned, defaults to 0.0 when missing             |
-| id               | TEXT         | Primary Key        | Unique identifier for the history |
+## Race
 
-**Relationships**
-- `horse_id` = `horse.id`
-- `race_id` = `race.id`
+| Key | Python type |
+|---|---|
+| `race_id` | `str \| None` |
+| `race_date` | `date \| None` |
+| `race_time` | `time \| None` |
+| `track_code` | `str \| None` |
+| `place` | `str \| None` |
+| `meeting` | `int \| None` |
+| `meeting_day` | `int \| None` |
+| `race_number` | `int \| None` |
+| `race_name` | `str \| None` |
+| `head_count` | `int \| None` |
+| `grade` | `str \| None` |
+| `age_condition` | `str \| None` |
+| `race_class` | `str \| None` |
+| `eligibility` | `str \| None` |
+| `weight_rule` | `str \| None` |
+| `surface` | `str \| None` |
+| `distance_m` | `int \| None` |
+| `direction` | `str \| None` |
+| `course_detail` | `str \| None` |
+| `weather` | `str \| None` |
+| `track_condition` | `str \| None` |
+| `prizes_man_yen` | `list[Prize] \| None` |
+| `bonuses_man_yen` | `list[Prize] \| None` |
+| `lap_times` | `list[float] \| None` |
+| `race_last_4f` | `float \| None` |
+| `race_last_3f` | `float \| None` |
+| `corner_order` | `list[CornerOrder] \| None` |
+| `payouts` | `list[Payout] \| None` |
+| `refunds` | `list[Refund] \| None` |
 
----
+## Runner
 
-### `result` Table
-This table contains the final results of races, including the positions of each horse.
+| Key | Python type |
+|---|---|
+| `race_id` | `str \| None` |
+| `horse_id` | `str \| None` |
+| `horse_name` | `str \| None` |
+| `owner` | `str \| None` |
+| `breeder` | `str \| None` |
+| `bracket` | `int \| None` |
+| `horse_number` | `int \| None` |
+| `sex` | `str \| None` |
+| `age` | `int \| None` |
+| `jockey_id` | `str \| None` |
+| `jockey_name` | `str \| None` |
+| `trainer_id` | `str \| None` |
+| `trainer_name` | `str \| None` |
+| `burden` | `float \| None` |
+| `weight` | `int \| None` |
+| `weight_diff` | `int \| None` |
+| `weight_note` | `str \| None` |
+| `win_popularity` | `int \| None` |
+| `pre_rating` | `int \| None` |
+| `status` | `str \| None` |
+| `rank` | `int \| None` |
+| `finish_time_sec` | `float \| None` |
+| `margin` | `str \| None` |
+| `corner_positions` | `list[CornerPosition] \| None` |
+| `estimated_last_3f` | `float \| None` |
+| `rating` | `int \| None` |
+| `opponent_name` | `str \| None` |
 
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| race_id          | TEXT         | Join key        | Identifier for the race         |
-| rank             | INTEGER      |                    | Final rank of the horse        |
-| bracket          | INTEGER      |                    | Bracket number                 |
-| horse_number     | INTEGER      |                    | Horse number                   |
-| horse_id         | TEXT         |                    | Identifier for the horse        |
-| horse_name       | TEXT         |                    | Name of the horse              |
-| gender           | TEXT         |                    | Gender of the horse            |
-| age              | INTEGER      |                    | Age of the horse               |
-| burden           | REAL         |                    | Weight burden carried by the horse |
-| jockey_id        | TEXT         |                    | Identifier for the jockey       |
-| jockey_name      | TEXT         |                    | Name of the jockey             |
-| rap_time         | REAL         |                    | Race time of the horse         |
-| diff_time        | REAL         |                    | Time difference with the winner |
-| passage_rank     | TEXT         |                    | Passage rank during the race   |
-| last_3f          | REAL         |                    | Time for the last 3 furlongs   |
-| weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
-| trainer_id       | TEXT         |                    | Identifier for the trainer      |
-| trainer_name     | TEXT         |                    | Name of the trainer            |
-| prize            | REAL         |                    | Prize earned, defaults to 0.0 when missing             |
-| id               | TEXT         | Primary Key        | Unique identifier for the result |
+## Odds
 
-**Relationships**
-- `race_id` = `race.id`
-- `id` = `entry.id`
-- `id` = `odds.id`
+| Key | Python type |
+|---|---|
+| `race_id` | `str` |
+| `numbers` | `tuple[int, ...]` |
+| `odds` | `float \| None` |
+| `odds_min` | `float \| None` |
+| `odds_max` | `float \| None` |
+| `source_time` | `time \| None` |
+| `odds_note` | `str \| None` |
 
----
+## OddsData
 
-### `entry` Table
-This table records entries of horses in races, including their assigned numbers and other details.
+| Key | Python type |
+|---|---|
+| `win` | `list[Odds]` |
+| `place` | `list[Odds]` |
+| `bracket` | `list[Odds]` |
+| `quinella` | `list[Odds]` |
+| `wide` | `list[Odds]` |
+| `exacta` | `list[Odds]` |
+| `trio` | `list[Odds]` |
+| `trifecta` | `list[Odds]` |
 
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| race_id          | TEXT         | Join key        | Identifier for the race         |
-| bracket          | INTEGER      |                    | Bracket number                 |
-| horse_number     | INTEGER      |                    | Horse number                   |
-| horse_id         | TEXT         | Join key        | Identifier for the horse        |
-| horse_name       | TEXT         |                    | Name of the horse              |
-| gender           | TEXT         |                    | Gender of the horse            |
-| age              | INTEGER      |                    | Age of the horse               |
-| burden           | REAL         |                    | Weight burden carried by the horse |
-| jockey_id        | TEXT         |                    | Identifier for the jockey       |
-| jockey_name      | TEXT         |                    | Name of the jockey             |
-| trainer_id       | TEXT         |                    | Identifier for the trainer      |
-| trainer_name     | TEXT         |                    | Name of the trainer            |
-| weight           | INTEGER      |                    | Horse weight during the race   |
-| weight_diff      | INTEGER      |                    | Body weight change, nullable independently of weight |
-| id               | TEXT         | Primary Key        | Unique identifier for the entry |
+## Horse
 
-**Relationships**
-- `race_id` = `race.id`
-- `horse_id` = `horse.id`
-- `horse_id` = `history.horse_id`
-- `id` = `result.id`
-- `id` = `odds.id`
-
----
-
-### `odds` Table
-This table contains odds information for horses in races.
-
-| Column Name      | Data Type    | Key Type           | Description                     |
-|------------------|--------------|--------------------|---------------------------------|
-| race_id          | TEXT         | Join key        | Identifier for the race         |
-| horse_number     | INTEGER      |                    | Horse number                   |
-| win              | REAL         |                    | Win odds for the horse         |
-| show_min         | REAL         |                    | Minimum show odds for the horse |
-| show_max         | REAL         |                    | Maximum show odds for the horse |
-| id               | TEXT         | Primary Key        | Unique identifier for the odds  |
-
-**Relationships**
-- `race_id` = `race.id`
-- `id` = `entry.id`
-- `id` = `result.id`
+| Key | Python type |
+|---|---|
+| `horse_id` | `str` |
+| `horse_name` | `str` |
+| `birth_date` | `date \| None` |
+| `sex` | `str \| None` |
+| `coat_color` | `str \| None` |
+| `owner` | `str \| None` |
+| `breeder` | `str \| None` |
+| `birthplace` | `str \| None` |
+| `sire_id` | `str \| None` |
+| `sire_name` | `str \| None` |
+| `dam_id` | `str \| None` |
+| `dam_name` | `str \| None` |
+| `damsire_id` | `str \| None` |
+| `damsire_name` | `str \| None` |
+| `granddam_id` | `str \| None` |
+| `granddam_name` | `str \| None` |

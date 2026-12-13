@@ -1,232 +1,222 @@
-"""Client behavior without network traffic or real delays."""
 import tempfile
 import unittest
-from email.utils import formatdate
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
-from unittest.mock import call, patch
+from threading import Event
+from unittest.mock import patch
 
 import requests
 
 import keibascraper as ks
-from keibascraper.client import browser_requests
+from keibascraper.client import _retry_after
+from keibascraper.jra import cname
 
-RACE = "202505010611"
-HORSE = "2022100001"
+from .test_records import HID, RID, fixture
 
-
-def fixture(name):
-    return (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8")
-
-
-def response(body="", status=200, retry_after=None):
-    result = requests.Response()
-    result.status_code = status
-    result._content = body.encode("utf-8")
-    result.url = "https://example.org/"
-    if retry_after is not None:
-        result.headers["Retry-After"] = retry_after
-    return result
+MONTH = """<title>結果</title><div id="past_result"><span class="current">2025年6月</span></div>
+<a onclick="pw01srl10082025021220250601/53"></a>
+<a onclick="pw01srl10052025021220250601/75"></a>"""
+ENTRY = """<title>出馬表 開催選択　JRA</title><a onclick="pw01drl00092026050420261213/28"></a>"""
+DAY = """<title>選択</title><table><tbody><tr><th class="race_num"><a href="?CNAME=pw01sde1005202502121120250601/9A"></a>
+</th></tr></tbody></table>"""
+TODAY = DAY.replace("pw01sde1005202502121120250601/9A", "pw01dde0109202605040120261213/45")
 
 
-class TestClient(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name)
-        self.factory = self.mock("keibascraper.client._create_session")
-        self.session = self.factory.return_value
-        self.calendar = self.mock("keibascraper.client.requests.Session").return_value
-        self.clock = self.mock("keibascraper.client.time")
-        self.clock.monotonic.return_value = 100
-        self.clock.time.return_value = 1000
-        self.clock.sleep.side_effect = self.advance
+@patch("keibascraper.jra.today", return_value=date(2026, 12, 12))
+@patch.object(ks.Client, "_request")
+class Calendar(unittest.TestCase):
+    def test_month_day_cache(self, req, _):
+        req.side_effect = [MONTH, MONTH, DAY, DAY.replace("052025", "082025"), MONTH, MONTH]
+        with tempfile.TemporaryDirectory() as d, ks.Client(cache_dir=d) as c:
+            ids = c.race_list(2025, 6)
+            self.assertEqual(len(ids), 24)
+            self.assertEqual(ids, c.race_list("2025", "06"))
+            req.assert_called_once_with("s", "pw01skl10202506/45")
+            self.assertEqual(c.race_list("2025", 6, "01"), ["2025060105021211", "2025060108021211"])
+            self.assertEqual(c.race_list(2025, 6, 2), [])
+            self.assertEqual(c.race_list(2025, 6, force_refresh=True), ids)
+            self.assertEqual(req.call_count, 6)
+            self.assertEqual(c.clear_cache("cal"), 3)
 
-    def mock(self, path):
-        replacement = patch(path)
-        self.addCleanup(replacement.stop)
-        return replacement.start()
+    def test_current(self, req, _):
+        req.side_effect = [ENTRY, TODAY, ENTRY, MONTH.replace("2025年6月", "2026年12月"), ENTRY]
+        self.assertEqual(ks.race_list(2026, 12, 13), [RID])
+        self.assertEqual(ks.race_list(2026, 12, 20), [])
+        self.assertEqual(len(ks.race_list(2026, 12)), 12)
 
-    def advance(self, seconds):
-        self.clock.monotonic.return_value += seconds
-        self.clock.time.return_value += seconds
-
-    def test_session_lifecycle_and_interval(self):
-        self.session.get.side_effect = [response(fixture("entry.html")), response(fixture("odds.json"))]
-        with ks.Client(interval=3, timeout=10) as client:
-            self.factory.assert_not_called()
-            client.load("entry", RACE)
-            self.advance(1)
-            client.load("odds", RACE)
-            self.assertEqual(client.clear_cache(), 0)
-        self.factory.assert_called_once_with()
-        self.clock.sleep.assert_called_once_with(2)
-        self.assertEqual(self.session.get.call_args.kwargs["timeout"], 10)
-        client.close()
-        self.session.close.assert_called_once_with()
-        with self.assertRaisesRegex(RuntimeError, "closed"):
-            client.load("entry", RACE)
-
-    def test_calendar_has_separate_session_and_shared_interval(self):
-        self.session.get.return_value = response(fixture("entry.html"))
-        self.calendar.get.return_value = response(fixture("cal.html"))
-        with ks.Client(cache_dir=self.folder, interval=4) as client:
-            client.load("entry", RACE)
-            self.assertIn(RACE, client.race_list(2025, 2))
-            client.race_list(2025, 2)
-            self.clock.sleep.assert_called_once_with(4)
-            client.race_list(2025, 2, force_refresh=True)
-            self.assertEqual(client.clear_cache("cal", "2025-02"), 1)
-        self.assertEqual(self.calendar.get.call_count, 2)
-        self.calendar.close.assert_called_once_with()
-        self.session.close.assert_called_once_with()
-
-    def test_cache_persists_and_reparses_without_opening_a_session(self):
-        self.session.get.return_value = response(fixture("result.html"))
-        with ks.Client(cache_dir=self.folder) as client:
-            race, _ = client.load("result", RACE)
-            race[0]["race_name"] = "edited"
-        with ks.Client(cache_dir=self.folder) as client:
-            cached, _ = client.load("result", RACE)
-            self.assertEqual(cached[0]["race_name"], "テスト記念")
-        self.factory.assert_called_once_with()
-        self.session.get.assert_called_once()
-        self.clock.sleep.assert_not_called()
-
-    def test_expiry_and_refresh(self):
-        body = fixture("entry.html")
-        self.session.get.side_effect = [
-            response(body.replace("テスト記念", name)) for name in ("A", "B", "C")
+    def test_meeting_href_or_explicit_empty(self, req, _):
+        title = "<title>出馬表 開催選択　JRA</title>"
+        req.side_effect = [
+            ENTRY.replace("onclick=", "href="),
+            TODAY,
+            title + "開催はありません",
+            title + "出馬表はまだ掲載されていません",
+            title + '<a data-new="pw01drl00092026050420261213/28"></a>',
         ]
-        now = self.mock("keibascraper.cache.time")
-        now.time.return_value = 1000
-        with ks.Client(cache_dir=self.folder, cache_ttl={"entry": 10}) as client:
-            def name(**kwargs):
-                return client.load("entry", RACE, **kwargs)[0][0]["race_name"]
-            self.assertEqual(name(), "A")
-            now.time.return_value += 9
-            self.assertEqual(name(), "A")
-            self.assertEqual(name(force_refresh=True), "B")
-            now.time.return_value += 10
-            self.assertEqual(name(), "C")
-        self.assertEqual(self.session.get.call_count, 3)
+        self.assertEqual(ks.race_list(2026, 12, 13), [RID])
+        self.assertEqual(ks.race_list(2026, 12, 13), [])
+        self.assertEqual(ks.race_list(2026, 12, 13), [])
+        with self.assertRaisesRegex(ks.ParseError, "meeting links.*2026-12-13"):
+            ks.race_list(2026, 12, 13)
 
-    def test_failed_refresh_keeps_last_good_page(self):
-        self.session.get.side_effect = [
-            response(fixture("entry.html")), response("no data"), response(status=404)
-        ]
-        with ks.Client(cache_dir=self.folder) as client:
-            initial = client.load("entry", RACE)
-            for error in (ks.DataNotFoundError, ks.FetchError):
-                with self.assertRaises(error):
-                    client.load("entry", RACE, force_refresh=True)
-                self.assertEqual(client.load("entry", RACE), initial)
-        self.assertEqual(self.session.get.call_count, 3)
-
-    def test_odds_opt_in_and_zero_ttl(self):
-        self.session.get.return_value = response(fixture("odds.json"))
-        for ttl, count in [(None, 2), ({"odds": 60}, 1), ({"odds": 0}, 2)]:
-            self.session.get.reset_mock()
-            with ks.Client(cache_dir=self.folder, cache_ttl=ttl) as client:
-                client.load("odds", RACE)
-                client.load("odds", RACE)
-                self.assertEqual(self.session.get.call_count, count)
-
-    def test_horse_pages_have_independent_lifetimes(self):
-        self.session.get.side_effect = [response(fixture(f + ".html")) for f in
-                                        ("horse", "history", "history", "horse", "history")]
-        with ks.Client(cache_dir=self.folder, cache_ttl={"history": 0}) as client:
-            client.load("horse", HORSE)
-            client.load("horse", HORSE)
-            self.assertEqual(self.session.get.call_count, 3)
-            client.load("horse", HORSE, force_refresh=True)
-            self.assertEqual(self.session.get.call_count, 5)
-
-    def test_selective_clear_does_not_affect_other_files(self):
-        other = self.folder / "keep.txt"
-        other.write_text("keep")
-        self.session.get.side_effect = [response(fixture(f + ".html")) for f in
-                                        ("entry", "entry", "horse", "history", "result")]
-        with ks.Client(cache_dir=self.folder) as client:
-            client.load("entry", RACE)
-            client.load("entry", "another")
-            client.load("horse", HORSE)
-            client.load("result", RACE)
-            self.assertEqual(client.clear_cache("horse", HORSE), 2)
-            self.assertEqual(client.clear_cache("entry", RACE), 1)
-            client.load("entry", "another")
-            self.assertEqual(client.clear_cache("entry"), 1)
-            self.assertEqual(client.clear_cache(), 1)
-            self.assertEqual(client.clear_cache(), 0)
-        self.assertEqual(other.read_text(), "keep")
-
-    def test_retry_after_and_backoff(self):
-        self.session.get.side_effect = [
-            response(status=429, retry_after="5"), requests.Timeout("timeout"),
-            response(status=503, retry_after=formatdate(1013, usegmt=True)),
-            response(fixture("odds.json")),
-        ]
-        with ks.Client(interval=1, retries=3) as client:
-            self.assertEqual(client.load("odds", RACE)[0]["win"], 1.5)
-        self.assertEqual(self.clock.sleep.call_args_list, [call(5), call(2), call(6)])
-
-    def test_zero_retries_disables_retrying(self):
-        self.session.get.side_effect = requests.Timeout("no response")
-        with self.assertRaises(ks.FetchError), ks.Client(retries=0) as client:
-            client.load("result", RACE)
-        self.session.get.assert_called_once()
-        self.clock.sleep.assert_not_called()
-
-    def test_timeout_with_no_http_status_is_transient(self):
-        self.session.get.side_effect = [
-            requests.Timeout("timeout", response=response(status=0)), response(fixture("odds.json"))
-        ]
-        with ks.Client(interval=0, retries=1) as client:
-            client.load("odds", RACE)
-        self.clock.sleep.assert_called_once_with(1)
-
-    def test_retry_limit_preserves_cause_and_closes_session(self):
-        self.session.get.side_effect = requests.ConnectionError("offline")
-        with self.assertRaises(ks.FetchError) as error, ks.Client(interval=0, retries=2) as client:
-            client.load("result", RACE)
-        self.assertEqual(self.session.get.call_count, 3)
-        self.assertEqual(self.clock.sleep.call_args_list, [call(1), call(2)])
-        self.assertIsInstance(error.exception.__cause__, requests.ConnectionError)
-        self.session.close.assert_called_once_with()
-
-    def test_permanent_errors_are_not_retried(self):
-        for outcome, error in [
-            (response(status=403), ks.FetchError),
-            (requests.exceptions.SSLError("certificate"), ks.FetchError),
-            (response("bad json"), ks.ParseError),
+    def test_invalid_pages(self, req, _):
+        for responses in [
+            [MONTH.replace("6月", "1月")],
+            [MONTH.replace("20250601", "20260601")],
+            [MONTH, TODAY],
+            [MONTH, MONTH],
+            [MONTH.replace("pw01srl", "x")],
         ]:
-            self.session.get.reset_mock()
-            self.session.get.side_effect = [outcome]
-            with self.assertRaises(error), ks.Client(retries=3) as client:
-                client.load("odds", RACE)
-            self.session.get.assert_called_once()
-        self.clock.sleep.assert_not_called()
+            req.side_effect = responses
+            with self.assertRaises(ks.ParseError):
+                ks.race_list(2025, 6, 1)
+        req.side_effect = [MONTH]
+        with self.assertRaises(ks.ParseError):
+            ks.race_list(2026, 12, 13)
 
-    @unittest.skipIf(browser_requests is None, "curl_cffi is not installed")
-    def test_browser_timeout_is_retried(self):
-        self.session.get.side_effect = [
-            browser_requests.exceptions.Timeout("timeout"), response(fixture("odds.json"))
-        ]
-        with ks.Client(interval=3) as client:
-            client.load("odds", RACE)
-        self.clock.sleep.assert_called_once_with(3)
+    def test_fallback(self, req, _):
+        error = "<title>ＤＢ検索エラー</title>"
+        req.side_effect = [error, ENTRY, TODAY, fixture("entry"), error, ENTRY]
+        self.assertEqual(ks.load("entry", RID)[0]["race_id"], RID)
+        with self.assertRaises(ks.DataNotFoundError):
+            ks.load("entry", "2026121409050401")
 
-    def test_invalid_settings(self):
-        for kwargs in ({"retries": -1}, {"retries": True}, {"interval": float("nan")},
-                       {"timeout": 0}, {"cache_ttl": {"entry": -1}}, {"cache_ttl": {"typo": 5}}):
-            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                ks.Client(**kwargs)
-        with ks.Client() as client:
+    def test_validation(self, req, _):
+        for day in (0, 29, True, 1.2, "x"):
             with self.assertRaises(ValueError):
-                client.clear_cache(entity_id=RACE)
+                ks.race_list(2025, 2, day)
+        for typ, entity in [
+            ("horse", RID),
+            ("odds_all", RID),
+            ("result", "202505021211"),
+            ("result", "2025022905021211"),
+            ("entry", "2025060105021213"),
+        ]:
             with self.assertRaises(ValueError):
-                client.clear_cache("typo")
-        self.factory.assert_not_called()
+                ks.load(typ, entity)
+        req.assert_not_called()
+        self.assertEqual(cname("pw01sde1005202502121120250601"), "pw01sde1005202502121120250601/9A")
 
-    def test_cache_open_failure(self):
-        with self.assertRaises(ks.CacheError):
-            ks.Client(cache_dir=Path(__file__))
+
+def response(code=200):
+    r = requests.Response()
+    r.status_code = code
+    r._content = fixture("entry").encode("cp932", errors="replace")
+    return r
+
+
+class ClientTests(unittest.TestCase):
+    def test_options(self):
+        for options in [
+            {"timeout": 0},
+            {"interval": -1},
+            {"retries": True},
+            {"cache_ttl": []},
+            {"cache_ttl": {"other": 1}},
+        ]:
+            with self.assertRaises(ValueError):
+                ks.Client(**options)
+        with ks.Client() as c:
+            self.assertEqual(c.clear_cache(), 0)
+            with self.assertRaises(ValueError):
+                c.clear_cache("other")
+            with self.assertRaises(ValueError):
+                c.clear_cache(entity_id=RID)
+        c.close()
+        with self.assertRaises(RuntimeError):
+            c.race_list(2025, 6)
+
+    def test_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ks.CacheError):
+                ks.Client(cache_dir=Path(__file__))
+            with (
+                ks.Client(cache_dir=d, cache_ttl={"entry": 90}) as c,
+                patch.object(
+                    c,
+                    "_request",
+                    side_effect=[fixture("entry"), fixture("entry"), fixture("horse"), fixture("horse")],
+                ) as req,
+            ):
+                c.load("entry", RID)
+                c.load("entry", RID)
+                val = c.load("horse", HID)
+                self.assertEqual(c.load("horse", HID), val)
+                self.assertEqual(req.call_count, 3)
+                c._cache.db.execute("UPDATE responses SET body='broken'")
+                self.assertEqual(c.load("horse", HID), val)
+                self.assertEqual(req.call_count, 4)
+                self.assertEqual(c.clear_cache("horse", HID), 1)
+                c._cache.db.close()
+                with self.assertRaises(ks.CacheError):
+                    c.clear_cache()
+                with self.assertRaises(ks.CacheError):
+                    c.load("horse", HID)
+
+    def test_retry_rechecks_extended_deadline(self):
+        # A's 503 sets a one-second deadline. While another worker is waiting
+        # for that slot, B's 429 extends the deadline to two seconds.
+        sleeping, extended = Event(), Event()
+        delays = []
+        now = 0.0
+
+        def sleep(delay):
+            nonlocal now
+            delays.append(delay)
+            if len(delays) == 1:
+                sleeping.set()
+                self.assertTrue(extended.wait(timeout=3))
+            now += delay
+
+        limited = response(429)
+        limited.headers["Retry-After"] = "2"
+        with (
+            ks.Client(interval=0.5, retries=0) as client,
+            patch("keibascraper.client.time.monotonic", side_effect=lambda: now),
+            patch("keibascraper.client.time.sleep", side_effect=sleep),
+            patch("requests.Session.post", side_effect=[response(503), limited]) as post,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            with self.assertRaises(ks.FetchError):
+                client._request("o", "first", "A")
+            waiting = pool.submit(client._reserve)
+            self.assertTrue(sleeping.wait(timeout=3))
+            try:
+                with self.assertRaises(ks.FetchError):
+                    client._request("o", "second", "B")
+            finally:
+                extended.set()
+            waiting.result(timeout=3)
+            self.assertEqual(delays, [1.0, 1.0])
+            self.assertEqual(post.call_count, 2)
+            client._reserve()
+            self.assertEqual(delays[-1], 0.5)
+
+    @patch("keibascraper.client.time.sleep")
+    @patch("requests.Session.post")
+    def test_transport(self, post, sleep):
+        retry = response(429)
+        retry.headers["Retry-After"] = "6"
+        post.side_effect = [retry, response(), requests.Timeout(), response()]
+        now = 0.0
+
+        def advance(delay):
+            nonlocal now
+            now += delay
+
+        sleep.side_effect = advance
+        with ks.Client() as c, patch("keibascraper.client.time.monotonic", side_effect=lambda: now):
+            for _ in range(2):
+                self.assertEqual(c.load("entry", RID)[1][0]["weight"], 508)
+        self.assertGreater(sleep.call_args_list[0].args[0], 5)
+        self.assertEqual(post.call_count, 4)
+        retry.headers["Retry-After"] = "bad"
+        self.assertEqual(_retry_after(retry), 0)
+        retry.headers["Retry-After"] = "Sat, 01 Jan 2000 00:00:00 GMT"
+        self.assertEqual(_retry_after(retry), 0)
+        self.assertEqual(_retry_after(response()), 0)
+        for failure in [response(404), requests.exceptions.SSLError(), requests.Timeout()]:
+            post.side_effect = [failure]
+            with ks.Client(retries=0) as c, self.assertRaises(ks.FetchError):
+                c.load("result", RID)

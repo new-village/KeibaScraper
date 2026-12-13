@@ -1,0 +1,202 @@
+import itertools
+import json
+import tempfile
+import threading
+import unittest
+from datetime import time
+from unittest.mock import patch
+
+import keibascraper as ks
+from keibascraper.odds import parse_odds
+
+RID = "2025060105021211"
+HEAD = """<title>オッズ</title><div class="race_header">
+<div class="date">2025年6月1日（日曜） 2回東京12日</div>
+<div class="race_number"><img alt="11レース"></div></div>
+<div class="refresh_line"><div class="time">13時41分現在オッズ</div></div>
+<div id="odds_list">"""
+
+
+def snapshot():
+    # A compact three-runner matrix, including two horses in one frame.
+    nums = range(1, 4)
+    rows = ""
+    for n in nums:
+        frame = {
+            1: '<td class="waku"><img alt="枠1白"></td>',
+            2: '<td class="waku" rowspan="2"><img alt="枠2黒"></td>',
+            3: "",
+        }[n]
+        rows += f"""<tr>{frame}<td class="num">{n}</td><td class="odds_tan">3.0</td>
+        <td class="odds_fuku"><span>1.5</span>-<span>1.9</span></td></tr>"""
+    pages = {"1": HEAD + f'<table class="tanpuku"><tbody>{rows}</tbody></table></div>'}
+    for code, css in zip("345678", ("waku", "umaren", "wide", "umatan", "fuku3", "tan3")):
+        data = HEAD.replace("13時41分", "13時42分")
+        groups = {
+            "3": [(1, 2), (2, 2)],
+            "4": itertools.combinations(nums, 2),
+            "5": itertools.combinations(nums, 2),
+            "6": itertools.permutations(nums, 2),
+            "7": [(1, 2, 3)],
+            "8": itertools.permutations(nums, 3),
+        }
+        for *prefix, end in groups[code]:
+            cap = "-".join(map(str, prefix))
+            if code == "3":
+                cap = f'<img alt="枠{cap}白">'
+            data += "<li>"
+            if code == "8":
+                data += "".join(
+                    f'<div class="p_line"><span class="num">{n}</span></div>' for n in prefix
+                )
+            value = "48.2-54.2" if code == "5" else "2,000.4"
+            data += f'''<table class="{css}"><caption>{cap}</caption><tbody>
+            <tr><th>{end}</th><td>{value}</td></tr><tr><th>1</th><td> </td></tr>
+            </tbody></table></li>'''
+        pages[code] = data + "</div>"
+    return pages
+
+
+class OddsTest(unittest.TestCase):
+    def test_not_yet_on_sale(self):
+        pages = {code: HEAD + "発売前</div>" for code in "1345678"}
+        data = parse_odds(pages, RID)
+        self.assertEqual(set(data), ks.OddsData.__required_keys__)
+        self.assertFalse(any(data.values()))
+        pages["1"] = HEAD + "unknown</div>"
+        with self.assertRaises(ks.ParseError):
+            parse_odds(pages, RID)
+
+    def test_concurrent(self):
+        pages = snapshot()
+        barrier = threading.Barrier(7, timeout=5)
+
+        def fetch(screen, token, lane):
+            self.assertEqual(screen, "o")
+            self.assertTrue(token.startswith("pw15" + lane + "ou1005202502121120250601Z"))
+            barrier.wait()
+            return pages[lane]
+
+        with patch.object(ks.Client, "_request", side_effect=fetch) as req:
+            odds = ks.load("odds", RID)
+            self.assertEqual(req.call_count, 7)
+        self.assertEqual(odds.keys(), ks.OddsData.__required_keys__)
+        for kind, rows in odds.items():
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual(row.keys(), ks.Odds.__required_keys__)
+                self.assertEqual(row["source_time"], time(13, 41 if kind in ("win", "place") else 42))
+        self.assertEqual(odds["win"][0]["numbers"], (1,))
+        self.assertEqual(odds["bracket"][1]["numbers"], (2, 2))
+        self.assertIsNone(odds["wide"][0]["odds"])
+        self.assertEqual(odds["wide"][0]["odds_min"], 48.2)
+        self.assertEqual(odds["trifecta"][-1]["numbers"], (3, 2, 1))
+        self.assertEqual(odds["trio"][0]["odds"], 2000.4)
+
+    def test_unavailable_and_final(self):
+        pages = snapshot()
+        pages["3"] = pages["1"] + '<ul class="pills"><li><a onclick="pw151ou10"></a></li></ul>'
+        pages["1"] = pages["1"].replace("13時41分現在オッズ", "最終オッズ").replace("3.0", "取消")
+        data = parse_odds(pages, RID)
+        self.assertEqual(data["bracket"], [])
+        self.assertEqual(data["win"][0]["odds_note"], "取消")
+        self.assertIsNone(data["win"][0]["source_time"])
+
+    def test_unexpected_redirect(self):
+        pages = snapshot()
+        pages["3"] = pages["1"] + '<ul class="pills"><li><a onclick="pw153ou10"></a></li></ul>'
+        with self.assertRaisesRegex(ks.ParseError, "screen 3"):
+            parse_odds(pages, RID)
+
+    def test_invalid(self):
+        for code, old, new in [
+            ("5", "48.2-54.2", "65.0-54.2"),
+            ("5", "48.2-54.2", "34"),
+            ("8", "2,000.4", ""),
+            ("1", "tanpuku", "other"),
+            ("1", "13時41分", "?"),
+            ("1", "odds_fuku", "other"),
+            ("1", "<tbody>", "<thead>複勝</thead><tbody>"),
+        ]:
+            pages = snapshot()
+            pages[code] = pages[code].replace(old, new, 1)
+            if old == "<tbody>":
+                pages["1"] = pages["1"].replace("odds_fuku", "other")
+            with self.subTest(code=code, old=old), self.assertRaises(ks.ParseError):
+                parse_odds(pages, RID)
+
+    def test_matrix_structure(self):
+        pages = snapshot()
+        pages["7"] = pages["7"].replace("<tbody>", "<thead><tr><th>馬番</th></tr></thead><tbody>")
+        self.assertEqual(len(parse_odds(pages, RID)["trio"]), 1)
+        pages["7"] = pages["7"].replace("<td>2,000.4</td>", "")
+        with self.assertRaisesRegex(ks.ParseError, "trio"):
+            parse_odds(pages, RID)
+
+    def test_no_json_without_odds_storage(self):
+        pages = snapshot()
+        with (
+            patch.object(ks.Client, "_request", side_effect=lambda screen, token, lane: pages[lane]),
+            patch("keibascraper.cache.json.dumps", side_effect=AssertionError),
+            patch("keibascraper.cache.json.loads", side_effect=AssertionError),
+            tempfile.TemporaryDirectory() as d,
+            ks.Client(cache_dir=d) as client,
+        ):
+            self.assertEqual(ks.load("odds", RID), client.load("odds", RID))
+
+    def test_json_only_at_cache_boundary(self):
+        pages = snapshot()
+        with (
+            tempfile.TemporaryDirectory() as d,
+            ks.Client(cache_dir=d, cache_ttl={"odds": 60}, interval=0) as c,
+            patch.object(c, "_request", side_effect=lambda screen, token, lane: pages[lane]) as req,
+            patch("keibascraper.cache.json.dumps", wraps=json.dumps) as encode,
+            patch("keibascraper.cache.json.loads", wraps=json.loads) as decode,
+        ):
+            expected = c.load("odds", RID)
+            encode.assert_called_once()
+            decode.assert_not_called()
+            self.assertEqual(c.load("odds", RID), expected)
+            decode.assert_called_once()
+            self.assertEqual(req.call_count, 7)
+            c._cache.db.execute("UPDATE responses SET body='[]'")
+            self.assertEqual(c.load("odds", RID), expected)
+            self.assertEqual(req.call_count, 14)
+
+    def test_default_always_refreshes(self):
+        pages = snapshot()
+        with (
+            tempfile.TemporaryDirectory() as d,
+            ks.Client(cache_dir=d, interval=0) as c,
+            patch.object(c, "_request", side_effect=lambda screen, token, lane: pages[lane]) as req,
+        ):
+            c.load("odds", RID)
+            pages["1"] = pages["1"].replace("3.0", "4.5")
+            self.assertEqual(c.load("odds", RID)["win"][0]["odds"], 4.5)
+            self.assertEqual(req.call_count, 14)
+            self.assertEqual(c.clear_cache(), 0)
+
+    def test_batch_cache(self):
+        pages = snapshot()
+
+        def fetch(screen, token, lane):
+            if lane == "7" and fail:
+                raise ks.FetchError("timeout")
+            return pages[lane]
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            ks.Client(cache_dir=d, cache_ttl={"odds": 60}, interval=0) as c,
+            patch.object(c, "_request", side_effect=fetch) as req,
+        ):
+            fail = True
+            with self.assertRaises(ks.FetchError):
+                c.load("odds", RID)
+            fail = False
+            req.reset_mock()
+            data = c.load("odds", RID)
+            pages["1"] = pages["1"].replace("3.0", "8.0")
+            self.assertEqual(c.load("odds", RID), data)
+            self.assertEqual(req.call_count, 7)
+            self.assertEqual(c.load("odds", RID, force_refresh=True)["win"][0]["odds"], 8.0)
+            self.assertEqual(req.call_count, 14)

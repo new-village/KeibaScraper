@@ -1,177 +1,99 @@
-"""Configuration-driven HTML and JSON parsers."""
+"""Shared conversion of JRA race, runner and horse fields."""
 
-import json
+import re
+from datetime import date, datetime, time
+from typing import cast
 
-import jq
-from bs4 import BeautifulSoup
+from bs4 import Tag
 
-from .errors import ConfigError, DataNotFoundError, ParseError, ValidationError
-from .helper import formatter, load_config, set_diff_times, zero_suppress
-from .validation import POST, PRE
-
-
-def parse_html(data_type, text, entity_id=None):
-    return HTMLParser(data_type, text, entity_id).parse()
+from .errors import ParseError
+from .jra import TRACKS, race_key, text
+from .records import BetType, Race, Runner
 
 
-def parse_json(data_type, text, entity_id=None):
-    return JSONParser(data_type, text, entity_id).parse()
+def integer(value: str) -> int | None:
+    match = re.search(r"[+-]?\d+", value.replace(",", ""))
+    return int(match[0]) if match else None
 
 
-class BaseParser:
-    def __init__(self, data_type, text, entity_id):
-        self.data_type = data_type
-        self.text = text
-        self.entity_id = entity_id
-        self.config = load_config(data_type)
-        if self.config["property"]["mode"] != self.mode:
-            raise ConfigError(f"{data_type}: expected {self.mode} mode")
-        self.columns = self.config["columns"]
-        self.selector = self.config["property"]["selector"]
-        self.context = f"{data_type} with ID {entity_id}"
-
-    def missing(self):
-        return DataNotFoundError(f"No valid data found for {self.context}")
-
-    @staticmethod
-    def convert(col, value):
-        if value is None:
-            return None
-        if "reg" in col:
-            return formatter(col["reg"], value, col["var_type"])
-        if col["var_type"] in ("integer", "real") and isinstance(value, str):
-            return formatter(r"^(.+)$", value, col["var_type"])
-        return value
-
-    def record(self, row):
-        """Process columns in definition order so derived fields can refer to earlier ones."""
-        record = {}
-        found = False
-        for col in self.columns:
-            key = col["col_name"]
-            try:
-                value = self.extract(row, col)
-                if value is not None and value != "":
-                    found = True
-                if col.get("index") == "entity_id":
-                    value = self.entity_id
-                record[key] = value
-                if "post_func" in col:
-                    spec = col["post_func"]
-                    value = POST[spec["name"]](*(record[arg] for arg in spec["args"]))
-            except (ValueError, TypeError, OverflowError) as exc:
-                raise ParseError(f"Cannot parse {key} for {self.context}: {exc}") from exc
-            record[key] = col.get("default") if value is None else value
-        # An injected ID or a default prize alone does not make a valid row.
-        if not found:
-            return None
-        return record
-
-    def finish(self, rows):
-        parsed = (self.record(row) for row in rows)
-        records = [row for row in parsed if row is not None]
-        if not records:
-            raise self.missing()
-        if self.data_type == "result":
-            set_diff_times(records)
-        for i, row in enumerate(records):
-            for col in self.columns:
-                key = col["col_name"]
-                value = row[key]
-                if value is None:
-                    if not col.get("nullable", True):
-                        raise ValidationError(f"{self.context}, row {i}: {key} is required")
-                elif "allowed_values" in col and value not in col["allowed_values"]:
-                    raise ValidationError(f"{self.context}, row {i}: invalid {key} {value!r}")
-        return records
+def decimal(value: str) -> float | None:
+    match = re.search(r"\d+(?:\.\d+)?", value.replace(",", ""))
+    return float(match[0]) if match else None
 
 
-class HTMLParser(BaseParser):
-    mode = "html"
-
-    def extract(self, element, col):
-        if col.get("selector") == "null":
-            return None
-        for source in col.get("sources", (col,)):
-            tag = element.select_one(source["selector"])
-            if tag is None:
-                continue
-            if "pre_func" in col:
-                value = PRE[col["pre_func"]["name"]](tag)
-            else:
-                attr = source.get("attribute", "text")
-                value = tag.get_text(strip=True) if attr == "text" else tag.get(attr)
-                if isinstance(value, list):
-                    value = " ".join(value)
-                if isinstance(value, str):
-                    value = value.strip()
-            if ("sources" in col or "attribute" in col) and value == "":
-                continue
-            value = self.convert(col, value)
-            if value is not None:
-                return value
-        return None
-
-    def parse(self):
-        if not isinstance(self.text, (str, bytes)):
-            raise ParseError(f"Invalid HTML content for {self.context}")
-        soup = BeautifulSoup(self.text, "html.parser")
-        if soup.find(string=lambda s: s and "該当するデータはありません" in s):
-            raise self.missing()
-        # Missing races can return another race from the same meeting.
-        if self.data_type == "race_db" and self.entity_id:
-            active = soup.select_one("div.race_num a.active[href]")
-            if active and active["href"].rstrip("/").split("/")[-1] != self.entity_id:
-                raise self.missing()
-        if not soup.select_one(self.config["property"]["validator"]):
-            raise self.missing()
-        elements = soup.select(self.selector)
-        if not elements:
-            raise ParseError(f"No elements found for selector {self.selector} in {self.context}")
-        return self.finish(elements)
+def clock(value: str) -> time | None:
+    match = re.search(r"(\d+)時(\d+)分", value)
+    return time(int(match[1]), int(match[2])) if match else None
 
 
-class JSONParser(BaseParser):
-    mode = "json"
+def day(value: str) -> date | None:
+    return datetime.strptime(value, "%Y年%m月%d日").date() if value else None
 
-    def extract(self, row, col):
-        return self.convert(col, row.get(col["col_name"]))
 
-    def parse(self):
-        try:
-            data = json.loads(self.text)
-        except (ValueError, TypeError) as exc:
-            raise ParseError(f"Invalid JSON content for {self.context}") from exc
-        if not isinstance(data, dict):
-            raise ParseError(f"Expected JSON object for {self.context}")
-        if not data.get("data") or data.get("error"):
-            raise self.missing()
+def grade(node: Tag) -> str | None:
+    image = node.select_one(".grade_icon img")
+    return str(image["alt"]) if image else None
 
-        # Markets may omit runners or list them in different orders.
-        try:
-            markets = jq.compile(self.selector).input(data).first()
-        except (ValueError, StopIteration) as exc:
-            raise ParseError(f"Invalid markets for {self.context}") from exc
-        if not markets:
-            raise self.missing()
-        if not isinstance(markets, dict):
-            raise ParseError(f"Expected a market object for {self.context}")
-        row_key = self.config["property"]["row_key"]
-        rows = {}
-        for col in self.columns:
-            if col["selector"] == "null":
-                continue
-            try:
-                pairs = jq.compile(col["selector"]).input(markets).all()
-                for key, value in pairs:
-                    if not isinstance(key, str) or not key.isdecimal():
-                        continue
-                    number = zero_suppress(key)
-                    if number == "0":
-                        continue
-                    record = rows.setdefault(number, {row_key: number})
-                    record[col["col_name"]] = str(value) if value is not None else None
-            except (ValueError, TypeError) as exc:
-                raise ParseError(f"Invalid {col['col_name']} for {self.context}") from exc
 
-        return self.finish(rows.values())
+def horse_id(node: Tag | None) -> str | None:
+    if node:
+        for link in node.select("a[href]"):
+            match = re.search(r"pw01dud\d{2}(\d{10})/", str(link["href"]))
+            if match:
+                return match[1]
+    return None
+
+
+def person(node: Tag | None) -> tuple[str | None, str | None]:
+    if not node:
+        return None, None
+    link = node.find("a")
+    match = re.search(r"(?:kmk|cmk)\d(\d{5})/", str(link.get("onclick"))) if link else None
+    name = text(link) if link else "".join(node.find_all(string=True, recursive=False)).strip()
+    return match[1] if match else None, name or None
+
+
+def selection(kind: BetType, numbers: tuple[int, ...]) -> tuple[int, ...]:
+    size = 1 if kind in ("win", "place") else 3 if kind in ("trio", "trifecta") else 2
+    if len(numbers) != size or min(numbers) < 1 or (kind != "bracket" and len(set(numbers)) != size):
+        raise ParseError(f"Invalid {kind} selection: {numbers}")
+    return numbers if kind in ("exacta", "trifecta") else tuple(sorted(numbers))
+
+
+def new_race(rid: str | None) -> Race:
+    race = cast(Race, dict.fromkeys(Race.__annotations__))
+    if rid:
+        race_key(rid)
+        race["race_id"] = rid
+        race["race_date"] = datetime.strptime(rid[:8], "%Y%m%d").date()
+        race["track_code"] = rid[8:10]
+        race["place"] = TRACKS[int(rid[8:10]) - 1]
+        race["meeting"] = int(rid[10:12])
+        race["meeting_day"] = int(rid[12:14])
+        race["race_number"] = int(rid[14:])
+    return race
+
+
+def runner(rid: str | None, *, weight: str, place: str, elapsed: str, jockey: Tag | None) -> Runner:
+    row = cast(Runner, dict.fromkeys(Runner.__annotations__))
+    row["race_id"] = rid
+    row["jockey_id"], row["jockey_name"] = person(jockey)
+    mass = re.fullmatch(r"(\d+)(?:kg)?(?:[（(]([^）)]+)[）)])?", weight)
+    if mass:
+        row["weight"] = int(mass[1])
+        if mass[2]:
+            row["weight_diff"] = integer(mass[2])
+            if row["weight_diff"] is None:
+                row["weight_note"] = mass[2]
+    else:
+        row["weight_note"] = weight or None
+    rank = re.fullmatch(r"(\d+)(.*)", place)
+    if rank:
+        row["rank"] = int(rank[1])
+        row["status"] = rank[2] or None
+    else:
+        row["status"] = place or None
+    timing = re.fullmatch(r"(?:(\d+):)?(\d+(?:\.\d+)?)", elapsed)
+    if timing:
+        row["finish_time_sec"] = int(timing[1] or 0) * 60 + float(timing[2])
+    return row

@@ -1,21 +1,33 @@
-"""Run with mypy on Python 3.13. The examples never make requests."""
+"""Static smoke test, run with mypy on Python 3.13."""
 
-from typing import Optional, assert_type
+from datetime import time
+from typing import assert_type
 
 import keibascraper as ks
 
 
-def check_api(race_id: str, horse_id: str, client: ks.Client) -> None:
-    assert_type(ks.race_list(2025, 1), list[str])
-    assert_type(client.race_list("2025", "01"), list[str])
-    for load in (ks.load, client.load):
-        races, entries = load("entry", race_id)
-        assert_type(races[0], ks.Race)
-        assert_type(entries[0], ks.Entry)
-        assert_type(entries[0]["weight"], Optional[int])
-        assert_type(load("result", race_id)[1][0], ks.Result)
-        assert_type(load("odds", race_id)[0], ks.Odds)
-        horses, history = load("horse", horse_id)
-        assert_type(horses[0], ks.Horse)
-        assert_type(history[0], ks.History)
-    assert_type(client.load("odds", race_id, force_refresh=True)[0]["win"], Optional[float])
+def public_api() -> None:
+    ids = ks.race_list("2025", 6, day=1)
+    assert_type(ids, list[str])
+    rid = ids[0]
+    assert_type(ks.load("entry", rid), ks.RaceData)
+    assert_type(ks.load("result", rid), ks.RaceData)
+    assert_type(ks.load("odds", rid), ks.OddsData)
+    assert_type(ks.load("horse", "2022105102"), ks.HorseData)
+    with ks.Client() as client:
+        assert_type(client.race_list(2025, 6), list[str])
+        race, rows = client.load("entry", rid)
+        assert_type(rows[0]["sex"], str | None)
+        assert_type(rows[0]["corner_positions"], list[ks.CornerPosition] | None)
+        assert_type(race["prizes_man_yen"], list[ks.Prize] | None)
+        assert_type(race["corner_order"], list[ks.CornerOrder] | None)
+        result, _ = client.load("result", rid)
+        odds = client.load("odds", rid, force_refresh=True)
+        for payout in result["payouts"] or []:
+            row = odds[payout["bet_type"]][0]
+            assert_type(row, ks.Odds)
+            assert_type(row["numbers"], tuple[int, ...])
+            assert_type(row["source_time"], time | None)
+        horse, history = client.load("horse", "2022105102")
+        assert_type(horse, ks.Horse)
+        assert_type(history, list[tuple[ks.Race, ks.Runner]])

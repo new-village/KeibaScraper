@@ -1,29 +1,26 @@
-"""Public errors. Existing callers catching RuntimeError still handle these."""
+"""Exceptions raised after validating the caller's arguments."""
 
 
 class KeibaScraperError(RuntimeError):
     """Base class for scraper failures."""
 
 
-class ConfigError(KeibaScraperError):
-    """A configuration cannot be loaded or contains an invalid rule."""
-
-
 class FetchError(KeibaScraperError):
-    """Unable to retrieve a page."""
+    """A request failed."""
 
 
 class ParseError(KeibaScraperError):
-    """A response cannot be parsed."""
+    """JRA returned an unexpected page or inconsistent data."""
 
 
-class DataNotFoundError(ParseError):
-    """The requested entity or its records were not found."""
+class DataNotFoundError(KeibaScraperError):
+    """The page explicitly reports that the requested data is unavailable."""
 
-
-class ValidationError(ParseError):
-    """A parsed value violates a column constraint."""
+    def __init__(self, data_type: str, entity_id: str, reason: str) -> None:
+        self.data_type = data_type
+        self.entity_id = entity_id
+        super().__init__(f"{data_type} {entity_id}: {reason}")
 
 
 class CacheError(KeibaScraperError):
-    """The configured disk cache could not be opened, read or updated."""
+    """The opt-in cache could not be opened, read or updated."""

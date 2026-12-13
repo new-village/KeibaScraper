@@ -1,130 +1,144 @@
-"""Public record types. Rows are ordinary dictionaries with all keys present."""
+"""Public v4 records. All keys are present, unpublished fields have value None."""
 
-from typing import List, Optional, Tuple, TypedDict, Union
+from datetime import date, time
+from typing import Literal, TypedDict
+
+BetType = Literal["win", "place", "bracket", "quinella", "wide", "exacta", "trio", "trifecta"]
+
+
+class Payout(TypedDict):
+    bet_type: BetType
+    numbers: tuple[int, ...]  # 枠連だけ枠番。順序のある券種は着順を維持
+    payout_yen: int
+    popularity: int | None
+
+
+class Refund(TypedDict):
+    horse_numbers: list[int] | None
+    bracket_numbers: list[int] | None
+    description: str  # JRAの返還表示
+
+
+class Prize(TypedDict):
+    rank: int
+    amount: float  # 万円
+
+
+class CornerOrder(TypedDict):
+    corner: int
+    order: str  # 通過順の記号を含む原文
+
+
+class CornerPosition(TypedDict):
+    corner: int
+    position: int
 
 
 class Race(TypedDict):
-    id: str
-    race_number: Optional[int]
-    race_name: Optional[str]
-    race_date: Optional[str]
-    race_time: Optional[str]
-    type: Optional[str]
-    length: Optional[int]
-    length_class: Optional[str]
-    handed: Optional[str]
-    weather: Optional[str]
-    condition: Optional[str]
-    place: Optional[str]
-    course: Optional[str]
-    round: Optional[int]
-    days: Optional[int]
-    head_count: Optional[int]
-    max_prize: Optional[float]
+    race_id: str | None  # entry/result は必ず16桁。競走馬ページでは欠ける場合がある
+    race_date: date | None
+    race_time: time | None  # 発走時刻（日本時間）
+    track_code: str | None
+    place: str | None
+    meeting: int | None
+    meeting_day: int | None
+    race_number: int | None
+    race_name: str | None
+    head_count: int | None  # 掲載された頭数
+    grade: str | None
+    age_condition: str | None
+    race_class: str | None
+    eligibility: str | None
+    weight_rule: str | None
+    surface: str | None
+    distance_m: int | None
+    direction: str | None
+    course_detail: str | None
+    weather: str | None
+    track_condition: str | None
+    prizes_man_yen: list[Prize] | None  # 着順ごとの本賞金（万円）
+    bonuses_man_yen: list[Prize] | None  # 着順ごとの付加賞（万円）
+    lap_times: list[float] | None  # JRAの掲載順、秒
+    race_last_4f: float | None
+    race_last_3f: float | None
+    corner_order: list[CornerOrder] | None
+    payouts: list[Payout] | None
+    refunds: list[Refund] | None
 
 
-class Entry(TypedDict):
-    race_id: str
-    bracket: Optional[int]
-    horse_number: Optional[int]
-    horse_id: Optional[str]
-    horse_name: Optional[str]
-    gender: Optional[str]
-    age: Optional[int]
-    burden: Optional[float]
-    jockey_id: Optional[str]
-    jockey_name: Optional[str]
-    trainer_id: Optional[str]
-    trainer_name: Optional[str]
-    weight: Optional[int]
-    weight_diff: Optional[int]
-    id: Optional[str]
+class Runner(TypedDict):
+    race_id: str | None
+    horse_id: str | None
+    horse_name: str | None
+    owner: str | None
+    breeder: str | None
+    bracket: int | None
+    horse_number: int | None
+    sex: str | None  # その出走の性齢欄。現在の性別で補完しない
+    age: int | None
+    jockey_id: str | None
+    jockey_name: str | None
+    trainer_id: str | None
+    trainer_name: str | None
+    burden: float | None  # 負担重量（kg）
+    weight: int | None  # 今回の馬体重（kg）
+    weight_diff: int | None
+    weight_note: str | None  # 計不など
+    win_popularity: int | None
+    pre_rating: int | None
+    status: str | None  # 取消、除外、中止、失格など、現在の表示
+    rank: int | None
+    finish_time_sec: float | None
+    margin: str | None  # ハナ、クビ、同着など
+    corner_positions: list[CornerPosition] | None
+    estimated_last_3f: float | None  # この馬の推定上り（秒）
+    rating: int | None
+    opponent_name: str | None  # 履歴表の1着馬、対象馬が1着なら2着馬
 
 
-class Result(TypedDict):
-    race_id: str
-    rank: Optional[int]
-    bracket: Optional[int]
-    horse_number: Optional[int]
-    horse_id: Optional[str]
-    horse_name: Optional[str]
-    gender: Optional[str]
-    age: Optional[int]
-    burden: Optional[float]
-    jockey_id: Optional[str]
-    jockey_name: Optional[str]
-    rap_time: Optional[float]
-    diff_time: Optional[float]
-    passage_rank: Optional[str]
-    last_3f: Optional[float]
-    weight: Optional[int]
-    weight_diff: Optional[int]
-    trainer_id: Optional[str]
-    trainer_name: Optional[str]
-    prize: float
-    id: Optional[str]
+RaceData = tuple[Race, list[Runner]]
 
 
 class Odds(TypedDict):
     race_id: str
-    horse_number: int
-    win: Optional[float]
-    show_min: Optional[float]
-    show_max: Optional[float]
-    id: str
+    numbers: tuple[int, ...]  # Payout と共通。単勝・複勝も1要素のタプル
+    odds: float | None  # 複勝・ワイドでは None
+    odds_min: float | None  # 複勝・ワイドのみ
+    odds_max: float | None  # 複勝・ワイドのみ
+    source_time: time | None  # JRAの表示時刻（日本時間）
+    odds_note: str | None  # 買い目に対する倍率以外の表示
+
+
+class OddsData(TypedDict):
+    win: list[Odds]
+    place: list[Odds]
+    bracket: list[Odds]
+    quinella: list[Odds]
+    wide: list[Odds]
+    exacta: list[Odds]
+    trio: list[Odds]
+    trifecta: list[Odds]
 
 
 class Horse(TypedDict):
-    id: str
-    father_id: Optional[str]
-    father_name: Optional[str]
-    mother_id: Optional[str]
-    mother_name: Optional[str]
-    f_father_id: Optional[str]
-    f_father_name: Optional[str]
-    f_mother_id: Optional[str]
-    f_mother_name: Optional[str]
-    m_father_id: Optional[str]
-    m_father_name: Optional[str]
-    m_mother_id: Optional[str]
-    m_mother_name: Optional[str]
-
-
-class History(TypedDict):
     horse_id: str
-    race_date: Optional[str]
-    place: Optional[str]
-    round: Optional[int]
-    days: Optional[int]
-    weather: Optional[str]
-    race_number: Optional[int]
-    race_id: Optional[str]
-    race_name: Optional[str]
-    head_count: Optional[int]
-    bracket: Optional[int]
-    horse_number: Optional[int]
-    win_odds: Optional[float]
-    popularity: Optional[int]
-    rank: Optional[int]
-    jockey_id: Optional[str]
-    jockey_name: Optional[str]
-    burden: Optional[float]
-    type: Optional[str]
-    length: Optional[int]
-    length_class: Optional[str]
-    course: Optional[str]
-    condition: Optional[str]
-    rap_time: Optional[float]
-    passage_rank: Optional[str]
-    last_3f: Optional[float]
-    weight: Optional[int]
-    weight_diff: Optional[int]
-    prize: float
-    id: Optional[str]
+    horse_name: str
+    birth_date: date | None
+    sex: str | None  # 競走馬ページの取得時点の性別
+    coat_color: str | None
+    owner: str | None
+    breeder: str | None
+    birthplace: str | None
+    sire_id: str | None
+    sire_name: str | None
+    dam_id: str | None
+    dam_name: str | None
+    damsire_id: str | None
+    damsire_name: str | None
+    granddam_id: str | None  # 母の母
+    granddam_name: str | None
 
 
-EntryData = Tuple[List[Race], List[Entry]]
-ResultData = Tuple[List[Race], List[Result]]
-HorseData = Tuple[List[Horse], List[History]]
-OddsData = List[Odds]
-LoadData = Union[EntryData, ResultData, HorseData, OddsData]
+# 競走馬ページの1走は、そのレースと対象馬の出走行を対にして返す。
+# race_id のない地方・海外も組のまま扱い、None 同士で結合しない。
+HorseData = tuple[Horse, list[tuple[Race, Runner]]]
