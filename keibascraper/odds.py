@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from datetime import time
 from itertools import combinations, permutations
+from typing import get_args
 
 from bs4 import Tag
 
@@ -12,6 +13,7 @@ from .jra import cname, header, page, required, text
 from .parse import clock, selection
 from .records import BetType, Odds, OddsData
 
+_MARKETS: tuple[BetType, ...] = get_args(BetType)
 _TABLES: dict[str, tuple[BetType, str]] = {
     "3": ("bracket", "waku"),
     "4": ("quinella", "umaren"),
@@ -85,12 +87,25 @@ def _expected(kind: BetType, horses: list[int], frames: Counter[int]) -> set[tup
 
 
 def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
-    data = OddsData(win=[], place=[], bracket=[], quinella=[], wide=[], exacta=[], trio=[], trifecta=[])
+    # header() verifies every page against rid, so all rows share it even across markets.
+    data = OddsData(
+        race_id=rid,
+        source_time=None,
+        win=[],
+        place=[],
+        bracket=[],
+        quinella=[],
+        wide=[],
+        exacta=[],
+        trio=[],
+        trifecta=[],
+    )
+    race_time: time | None = None
     horses: list[int] = []
     frames: Counter[int] = Counter()
     for code in ("1", *_TABLES):
         doc = page(pages[code], "odds", rid)
-        header(doc, rid)
+        race_header = header(doc, rid)
         listing = doc.find(id="odds_list")
         tables = listing.find_all("table") if listing else []
         if not tables:
@@ -108,8 +123,12 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
             raise ParseError(f"Unexpected win/place page for screen {code}")
         line = text(required(doc, ".refresh_line .time"))
         stamp = clock(line)
-        if stamp is None and "最終" not in line and "確定" not in line:
-            raise ParseError(f"Unrecognized odds time: {line}")
+        if stamp is None:
+            if "最終" not in line and "確定" not in line:
+                raise ParseError(f"Unrecognized odds time: {line}")
+            # Use the start time only as a snapshot fallback. Keep the page time on each row.
+            if race_time is None:
+                race_time = clock(text(race_header, ".date_line .time"))
         if code == "1":
             singles = [t for t in tables if "tanpuku" in t.get_attribute_list("class")]
             if len(singles) != 1:
@@ -143,4 +162,13 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
         expected = _expected(kind, horses, frames)
         if not rows or len(rows) != len(expected) or {r["numbers"] for r in rows} != expected:
             raise ParseError(f"Missing or inconsistent {kind} odds for {rid}")
+
+    # Every row in a market comes from one page. Weight its time by the row count
+    # without traversing thousands of combinations. Counter breaks ties by first use.
+    counts: Counter[time] = Counter()
+    for market in _MARKETS:
+        rows = data[market]
+        if rows and (stamp := rows[0]["source_time"]) is not None:
+            counts[stamp] += len(rows)
+    data["source_time"] = counts.most_common(1)[0][0] if counts else race_time
     return data

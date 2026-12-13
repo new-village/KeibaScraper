@@ -7,6 +7,7 @@ from contextlib import chdir
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import get_args
 from unittest.mock import Mock, patch
 
 from checks import healthcheck, readme, release
@@ -111,7 +112,8 @@ class AutomationTests(unittest.TestCase):
         client.race_list.side_effect = [[healthcheck.DERBY], [], [healthcheck.DERBY]]
         result = ({"race_id": healthcheck.DERBY, "payouts": [1]}, [{"rank": 1, "horse_id": "1"}])
         horse = ({"horse_id": "1", "sire_name": "S", "dam_name": "D"}, [1])
-        odds = dict.fromkeys(healthcheck.ks.OddsData.__required_keys__, (1,))
+        odds = dict.fromkeys(get_args(healthcheck.ks.BetType), (1,))
+        odds.update(race_id=healthcheck.DERBY, source_time=None)
         client.load.side_effect = [result, horse, odds, result, horse, {**odds, "win": []}]
         day = date(2026, 12, 1)
         healthcheck.check(client, day)

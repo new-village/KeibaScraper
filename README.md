@@ -85,15 +85,18 @@ for race, row in history:
 
 ## All eight markets
 
-One call starts seven requests together. Win and place share a page. The keys are `win`, `place`, `bracket`, `quinella`, `wide`, `exacta`, `trio` and `trifecta`. Unoffered markets have empty lists. A failed page fails the entire call.
+One call starts seven requests together. Win and place share a page. The market keys are `win`, `place`, `bracket`, `quinella`, `wide`, `exacta`, `trio` and `trifecta`. Unoffered markets have empty lists. A failed page fails the entire call.
 
-Each row has a `numbers` tuple, the same as a payout. Place and wide use `odds_min` and `odds_max`. Other markets use `odds`. The per-page `source_time` is JRA's update time as a naive `datetime.time` (JST), or `None` for final odds without a time. Record your own observation date if comparing snapshots.
+`odds["race_id"]` is the common race ID, even before betting opens. `odds["source_time"]` is the most frequent update time across all rows. Each timed row counts once. Ties go to the first time in the market order above. If final odds have no update times, the snapshot uses the race start time shown by JRA. It returns `None` before betting opens or when neither time is available. To iterate over just the eight markets, use `typing.get_args(ks.BetType)`.
+
+Each row has a `numbers` tuple, the same as a payout. Place and wide use `odds_min` and `odds_max`. Other markets use `odds`. Each row’s `source_time` is JRA's update time as a naive `datetime.time` (JST), or `None` for final odds without a time. Record your own observation date if comparing snapshots.
 
 ```python
 import keibascraper as ks
 
 race_id = "2025060105021211"
 odds = ks.load("odds", race_id)
+print(odds["race_id"], odds["source_time"])
 for row in odds["trifecta"][:3]:
     print(row["numbers"], row["odds"], row["source_time"])
 

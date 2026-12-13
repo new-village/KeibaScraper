@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 from datetime import time
+from typing import get_args
 from unittest.mock import patch
 
 import keibascraper as ks
@@ -11,7 +12,8 @@ from keibascraper.odds import parse_odds
 
 RID = "2025060105021211"
 HEAD = """<title>オッズ</title><div class="race_header">
-<div class="date">2025年6月1日（日曜） 2回東京12日</div>
+<div class="date_line"><div class="date">2025年6月1日（日曜） 2回東京12日</div>
+<div class="cell time">発走時刻：<strong>15時40分</strong></div></div>
 <div class="race_number"><img alt="11レース"></div></div>
 <div class="refresh_line"><div class="time">13時41分現在オッズ</div></div>
 <div id="odds_list">"""
@@ -62,7 +64,9 @@ class OddsTest(unittest.TestCase):
         pages = {code: HEAD + "発売前</div>" for code in "1345678"}
         data = parse_odds(pages, RID)
         self.assertEqual(set(data), ks.OddsData.__required_keys__)
-        self.assertFalse(any(data.values()))
+        self.assertEqual(data["race_id"], RID)
+        self.assertIsNone(data["source_time"])
+        self.assertFalse(any(data[kind] for kind in get_args(ks.BetType)))
         pages["1"] = HEAD + "unknown</div>"
         with self.assertRaises(ks.ParseError):
             parse_odds(pages, RID)
@@ -81,10 +85,14 @@ class OddsTest(unittest.TestCase):
             odds = ks.load("odds", RID)
             self.assertEqual(req.call_count, 7)
         self.assertEqual(odds.keys(), ks.OddsData.__required_keys__)
-        for kind, rows in odds.items():
+        self.assertEqual(odds["race_id"], RID)
+        self.assertEqual(odds["source_time"], time(13, 42))
+        for kind in get_args(ks.BetType):
+            rows = odds[kind]
             self.assertTrue(rows)
             for row in rows:
                 self.assertEqual(row.keys(), ks.Odds.__required_keys__)
+                self.assertEqual(row["race_id"], odds["race_id"])
                 self.assertEqual(row["source_time"], time(13, 41 if kind in ("win", "place") else 42))
         self.assertEqual(odds["win"][0]["numbers"], (1,))
         self.assertEqual(odds["bracket"][1]["numbers"], (2, 2))
@@ -92,6 +100,42 @@ class OddsTest(unittest.TestCase):
         self.assertEqual(odds["wide"][0]["odds_min"], 48.2)
         self.assertEqual(odds["trifecta"][-1]["numbers"], (3, 2, 1))
         self.assertEqual(odds["trio"][0]["odds"], 2000.4)
+
+    def test_snapshot_counts_rows_instead_of_pages_or_markets(self):
+        pages = snapshot()
+        # Exacta and trifecta have 12 rows. Four smaller markets have 9 combined.
+        for code in ("6", "8"):
+            pages[code] = pages[code].replace("13時42分", "13時43分")
+        data = parse_odds(pages, RID)
+        self.assertEqual(data["source_time"], time(13, 43))
+        self.assertEqual(data["win"][0]["source_time"], time(13, 41))
+        self.assertEqual(data["wide"][0]["source_time"], time(13, 42))
+
+    def test_snapshot_time_tie_and_missing_times(self):
+        pages = snapshot()
+        for code in ("3", "4", "5", "7", "8"):
+            pages[code] = pages[code].replace("13時42分現在オッズ", "最終オッズ")
+        # Win and place together tie exacta. Missing times do not vote.
+        self.assertEqual(parse_odds(pages, RID)["source_time"], time(13, 41))
+        pages["1"] = pages["1"].replace("13時41分現在オッズ", "最終オッズ")
+        self.assertEqual(parse_odds(pages, RID)["source_time"], time(13, 42))
+        pages["6"] = pages["6"].replace("13時42分現在オッズ", "最終オッズ")
+        final = parse_odds(pages, RID)
+        self.assertEqual(final["source_time"], time(15, 40))
+        self.assertEqual(final["race_id"], RID)
+        for market in get_args(ks.BetType):
+            self.assertTrue(all(row["source_time"] is None for row in final[market]))
+
+    def test_final_snapshot_without_start_time(self):
+        pages = {
+            code: html.replace("13時41分現在", "確定")
+            .replace("13時42分現在", "確定")
+            .replace("15時40分", "未定")
+            for code, html in snapshot().items()
+        }
+        self.assertIsNone(parse_odds(pages, RID)["source_time"])
+        pages["3"] = pages["3"].replace("未定", "15時45分")
+        self.assertEqual(parse_odds(pages, RID)["source_time"], time(15, 45))
 
     def test_unavailable_and_final(self):
         pages = snapshot()

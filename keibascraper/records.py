@@ -107,6 +107,8 @@ class Odds(TypedDict):
 
 
 class OddsData(TypedDict):
+    race_id: str  # 全買い目に共通のレースID。発売前でも取得可能
+    source_time: time | None  # 更新時刻の最頻値。時刻のない最終オッズは発走時刻
     win: list[Odds]
     place: list[Odds]
     bracket: list[Odds]

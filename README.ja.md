@@ -85,15 +85,18 @@ for race, row in history:
 
 ## 全8券種のオッズ
 
-1回の呼び出しで7画面の取得を並行して開始します。単勝と複勝は同じ画面です。キーは単勝 `win`、複勝 `place`、枠連 `bracket`、馬連 `quinella`、ワイド `wide`、馬単 `exacta`、三連複 `trio`、三連単 `trifecta` です。発売対象外の券種は空リストです。1画面でも取得に失敗すると呼び出し全体が失敗します。
+1回の呼び出しで7画面の取得を並行して開始します。単勝と複勝は同じ画面です。券種のキーは単勝 `win`、複勝 `place`、枠連 `bracket`、馬連 `quinella`、ワイド `wide`、馬単 `exacta`、三連複 `trio`、三連単 `trifecta` です。発売対象外の券種は空リストです。1画面でも取得に失敗すると呼び出し全体が失敗します。
 
-各行の買い目は払戻と共通のタプル `numbers` です。複勝・ワイドは `odds_min` と `odds_max`、他の券種は `odds` を使います。`source_time` は各画面に表示されたJRA更新時刻を日本時間の `datetime.time`（タイムゾーン情報なし）で返します。時刻のない最終オッズでは `None` です。複数時点を比較する場合は利用側で取得日を記録してください。
+`odds["race_id"]` は全行共通のレースIDで、発売前でも取得できます。`odds["source_time"]` は全券種の買い目を1行ずつ数えた更新時刻の最頻値です。`None` は集計から除き、同数の場合は上記の券種順で先に出た時刻を返します。最終・確定オッズで更新時刻が1件もない場合は、JRAが表示する発走時刻を使います。発売前や、発走時刻も不明な場合は `None` です。8券種だけを順に処理する場合は `typing.get_args(ks.BetType)` を使います。
+
+各行の買い目は払戻と共通のタプル `numbers` です。複勝・ワイドは `odds_min` と `odds_max`、他の券種は `odds` を使います。各行の `source_time` は各画面に表示されたJRA更新時刻を日本時間の `datetime.time`（タイムゾーン情報なし）で返します。時刻のない最終オッズでは `None` です。複数時点を比較する場合は利用側で取得日を記録してください。
 
 ```python
 import keibascraper as ks
 
 race_id = "2025060105021211"
 odds = ks.load("odds", race_id)
+print(odds["race_id"], odds["source_time"])
 for row in odds["trifecta"][:3]:
     print(row["numbers"], row["odds"], row["source_time"])
 

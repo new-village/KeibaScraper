@@ -22,11 +22,16 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
   `Runner.sex` comes from the start, `Horse.sex` from the current profile.
   `owner` and `breeder` belong to the horse profile only. For other runners,
   use `load("result", race_id)` when a JRA result is available.
-- `odds` returns `OddsData`. The eight keys also define the `BetType` literals.
+- `odds` returns `OddsData` with eight `BetType` market lists, `race_id` and `source_time`.
+  All rows share the requested race ID, also returned when every list is empty.
+  The snapshot time is the most frequent non-null row time across all markets.
+  Ties follow `BetType` order. If final odds have no update times, the snapshot
+  uses the start time shown by JRA. It stays `None` before betting opens or if
+  the start time is also missing.
   Use the race ID, market and `numbers` for payout matching. Bracket bets use
   frame numbers. Exacta and trifecta preserve finish order. All others use
   ascending numbers. A single selection is a one-element tuple.
-- Only place and wide use `odds_min` and `odds_max`. `source_time` is the
+- Only place and wide use `odds_min` and `odds_max`. Each row retains the
   JRA update time, or `None` when no clock is displayed on final odds.
 - `head_count` counts listed rows on entry/result screens, including
   withdrawals. Horse history uses the count printed in each history row.

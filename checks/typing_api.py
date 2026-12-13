@@ -25,6 +25,8 @@ def public_api() -> None:
         assert_type(race["corner_order"], list[ks.CornerOrder] | None)
         result, _ = client.load("result", rid)
         odds = client.load("odds", rid, force_refresh=True)
+        assert_type(odds["race_id"], str)
+        assert_type(odds["source_time"], time | None)
         for payout in result["payouts"] or []:
             row = odds[payout["bet_type"]][0]
             assert_type(row, ks.Odds)

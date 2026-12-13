@@ -1,6 +1,7 @@
 """Small live JRA smoke test. Never imported by the library or the release gate."""
 
 from datetime import timedelta
+from typing import get_args
 
 import keibascraper as ks
 from keibascraper.jra import today
@@ -21,7 +22,9 @@ def check(client, day):
     if not (horse["horse_id"] == winner and horse["sire_name"] and horse["dam_name"] and history):
         raise ValueError("Missing pedigree or history")
     odds = client.load("odds", DERBY)
-    for market in ks.OddsData.__required_keys__:
+    if odds["race_id"] != DERBY:
+        raise ValueError("Unexpected Derby odds race ID")
+    for market in get_args(ks.BetType):
         if not odds.get(market):
             raise ValueError(f"Missing Derby odds for {market}")
     print("OK: race_list, result, horse and all eight odds markets")
