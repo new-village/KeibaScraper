@@ -136,6 +136,30 @@ class Records(unittest.TestCase):
         self.assertEqual(domestic[1]["rating"], 120)
         self.assertIsNone(domestic[1]["pre_rating"])
 
+    def test_history_skips_only_transfers(self, request):
+        html = fixture("horse")
+        request.return_value = html
+        expected = ks.load("horse", HID)
+        transfer = (
+            '<tr><td class="date">2022年10月14日</td><td></td>'
+            '<td class="move">JRAへ転入</td>' + "<td></td>" * 11 + "</tr>"
+        )
+        outbound = transfer.replace("JRAへ転入", "JRAより転出").replace(
+            "2022年10月14日", "2021年9月16日"
+        )
+        request.return_value = html.replace("<tbody>", "<tbody>" + transfer).replace(
+            "</tbody>", outbound + "</tbody>"
+        )
+        self.assertEqual(ks.load("horse", HID), expected)
+        for invalid in (
+            transfer.replace("JRAへ転入", "不明な行"),
+            transfer.replace("JRAへ転入", '<a href="#">JRAへ転入</a>'),
+            transfer.replace("<td></td>", "<td>名古</td>", 1),
+        ):
+            with self.subTest(row=invalid), self.assertRaises(ks.ParseError):
+                request.return_value = html.replace("<tbody>", "<tbody>" + invalid)
+                ks.load("horse", HID)
+
     def test_history_without_opponent_column(self, request):
         request.return_value = fixture("horse")
         original = ks.load("horse", HID)

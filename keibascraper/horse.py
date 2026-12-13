@@ -43,15 +43,25 @@ def _columns(table: Tag) -> list[str | None]:
     return columns
 
 
-def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runner]:
+def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runner] | None:
     cells = tr.find_all("td", recursive=False)
     if len(cells) != len(columns):
         raise ParseError("History row width does not match the header")
     fields = {key: cell for key, cell in zip(columns, cells) if key}
-    if "race" not in fields["race"].get_attribute_list("class"):
+    race_cell = fields["race"]
+    classes = race_cell.get_attribute_list("class")
+    # JRA lists transfers alongside starts, including races without result links.
+    if (
+        "move" in classes
+        and text(race_cell) in {"JRAへ転入", "JRAより転出"}
+        and not race_cell.find("a")
+        and not any(text(cell) for key, cell in fields.items() if key not in {"date", "race"})
+    ):
+        return None
+    if "race" not in classes:
         raise ParseError("History race cell does not match the header")
     values = {key: text(cell) for key, cell in fields.items()}
-    link = fields["race"].find("a")
+    link = race_cell.find("a")
     match = _RESULT.search(str(link.get("href"))) if link else None
     if link and not match and "accessS" in str(link):
         raise ParseError("Unrecognized history link")
@@ -65,7 +75,7 @@ def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runn
     race["race_date"] = when
     race["place"] = values["course"] or None
     race["race_name"] = values["race"] or None
-    race["grade"] = grade(fields["race"])
+    race["grade"] = grade(race_cell)
     race["surface"] = re.sub(r"[\d,]+.*", "", values["dist"]) or None
     race["distance_m"] = integer(values["dist"])
     race["track_condition"] = values["baba"] or None
@@ -128,4 +138,4 @@ def parse_horse(html: str, hid: str) -> HorseData:
     rows = table.select("tbody > tr")
     if not rows and "未出走" not in text(doc, "#horse_detail"):
         raise ParseError("Missing horse history rows")
-    return horse, [_start(tr, horse, columns) for tr in rows]
+    return horse, [start for tr in rows if (start := _start(tr, horse, columns)) is not None]
