@@ -39,6 +39,14 @@ def load(data_type, entity_id):
     """
     Load data from netkeiba.com based on the specified data type and entity ID.
     """
+    loader = _loader_for(data_type)(entity_id)
+    try:
+        return loader.load()
+    finally:
+        loader.session.close()
+
+
+def _loader_for(data_type):
     loaders = {
         'entry': EntryLoader,
         'odds': OddsLoader,
@@ -50,8 +58,7 @@ def load(data_type, entity_id):
     if not loader_class:
         raise ValueError(f"Unexpected data type: {data_type}")
 
-    loader = loader_class(entity_id)
-    return loader.load()
+    return loader_class
 
 
 def race_list(year: int, month: int) -> list:
@@ -85,16 +92,28 @@ def _response_text(response):
 
 
 class BaseLoader:
-    def __init__(self, entity_id):
+    def __init__(self, entity_id, client=None, force_refresh=False):
         self.entity_id = entity_id
-        self.session = _create_session()
+        self.client = client
+        self.force_refresh = force_refresh
+        self.session = _create_session() if client is None else None
+
+    def read_page(self, kind, parse):
+        url = self.create_url(load_config(kind)["property"]["url"])
+        if self.client is not None and self.client._cache is not None:
+            return self.client._cache.read(
+                kind, self.entity_id, url, self.load_contents, parse, self.force_refresh
+            )
+        return parse(self.load_contents(url))
 
     def create_url(self, base_url):
         return base_url.replace('{ID}', self.entity_id)
 
     def load_contents(self, url):
+        headers = {"Referer": self._referer_for(url)}
+        if self.client is not None:
+            return self.client._request(url, headers)
         time.sleep(random.uniform(2, 3))
-        headers = {'Referer': self._referer_for(url)}
 
         try:
             response = self.session.get(url, headers=headers, timeout=20)
@@ -113,65 +132,52 @@ class BaseLoader:
 
 class EntryLoader(BaseLoader):
     def load(self):
-        config = load_config('entry')
-        url = self.create_url(config['property']['url'])
-        content = self.load_contents(url)
-
-        return (
-            parse_html('race', content, self.entity_id),
-            parse_html('entry', content, self.entity_id),
-        )
+        return self.read_page("entry", lambda page: (
+            parse_html("race", page, self.entity_id),
+            parse_html("entry", page, self.entity_id),
+        ))
 
 
 class OddsLoader(BaseLoader):
     def load(self):
-        config = load_config('odds')
-        url = self.create_url(config['property']['url'])
-        content = self.load_contents(url)
-
-        return parse_json('odds', content, self.entity_id)
+        return self.read_page("odds", lambda page: parse_json("odds", page, self.entity_id))
 
 
 class ResultLoader(BaseLoader):
     def load(self):
-        config = load_config('result')
-        url = self.create_url(config['property']['url'])
-        content = self.load_contents(url)
-
-        return (
-            parse_html('race_db', content, self.entity_id),
-            parse_html('result', content, self.entity_id),
-        )
+        return self.read_page("result", lambda page: (
+            parse_html("race_db", page, self.entity_id),
+            parse_html("result", page, self.entity_id),
+        ))
 
 
 class HorseLoader(BaseLoader):
     def load(self):
-        horse_config = load_config('horse')
-        horse_url = self.create_url(horse_config['property']['url'])
-        horse_content = self.load_contents(horse_url)
-
-        history_config = load_config('history')
-        history_url = self.create_url(history_config['property']['url'])
-        history_content = self.load_contents(history_url)
-
-        return (
-            parse_html('horse', horse_content, self.entity_id),
-            parse_html('history', history_content, self.entity_id),
-        )
+        horse = self.read_page("horse", lambda page: parse_html("horse", page, self.entity_id))
+        history = self.read_page("history", lambda page: parse_html("history", page, self.entity_id))
+        return horse, history
 
 
-class CalendarLoader:
-    def __init__(self, year, month):
+class CalendarLoader(BaseLoader):
+    def __init__(self, year, month, client=None, force_refresh=False):
         self.year = year
         self.month = month
+        self.entity_id = f"{year}-{str(month).zfill(2)}"
+        self.client = client
+        self.force_refresh = force_refresh
+
+    def create_url(self, base_url):
+        return base_url.format(year=self.year, month=self.month)
 
     def load(self):
-        url = load_config("cal")["property"]["url"].format(year=self.year, month=self.month)
-        content = self.load_contents(url)
-        race_ids = parse_html('cal', content)
-        return self.expand_race_ids(race_ids)
+        return self.read_page("cal", self._parse_calendar)
+
+    def _parse_calendar(self, content):
+        return self.expand_race_ids(parse_html("cal", content))
 
     def load_contents(self, url):
+        if self.client is not None:
+            return self.client._request(url, {"Referer": "https://sports.yahoo.co.jp/"}, calendar=True)
         try:
             headers = dict(DEFAULT_HEADERS)
             headers['Referer'] = 'https://sports.yahoo.co.jp/'

@@ -23,3 +23,7 @@ class DataNotFoundError(ParseError):
 
 class ValidationError(ParseError):
     """A parsed value violates a column constraint."""
+
+
+class CacheError(KeibaScraperError):
+    """The configured disk cache could not be opened, read or updated."""

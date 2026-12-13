@@ -17,6 +17,7 @@
   - [Loading Odds Data (オッズデータ)](#loading-odds-data)
   - [Loading Horse Data (血統データ/出走履歴データ)](#loading-horse-data)
   - [Bulk Data Loading](#bulk-data-loading)
+  - [Reusing a client (3.2.1)](#reusing-a-client-321)
 - [API Reference](#api-reference)
   - [`load` Function](#load-function)
   - [`race_list` Function](#race_list-function)
@@ -30,7 +31,7 @@
 - **Flexible Data Loading**: Supports loading of various data types such as race entries, results, odds, and horse information.
 - **Configurable Parsing**: Utilizes JSON configuration files to define parsing rules, making it easy to adapt to changes in the source website.
 - **Error Handling**: Provides robust error handling to manage network issues and data inconsistencies.
-- **Caching**: Caches validated configuration files in memory. Each load still retrieves fresh data.
+- **Caching**: Keeps validated rules in memory and optionally stores HTTP responses on disk through `Client`.
 
 ## Installation
 
@@ -118,6 +119,79 @@ for race_id in race_ids:
     race_info, entry_list = keibascraper.load("entry", race_id)
     # Process the data as needed
 ```
+
+### Reusing a client (3.2.1)
+
+Use a `Client` for a sequence of lookups. It has the same return values as
+`load()` and `race_list()`. The top-level functions still fetch fresh data with
+their original request policy.
+
+```python
+import keibascraper as ks
+
+with ks.Client(
+    cache_dir="./keiba-cache",
+    cache_ttl={"entry": 300, "history": 3600},
+    interval=3.0,
+    retries=2,
+    timeout=20,
+) as client:
+    race_id = "202006030711"
+    race, runners = client.load("result", race_id)
+    same_race, same_runners = client.load("result", race_id)  # cached
+    fresh_race, fresh_runners = client.load("result", race_id, force_refresh=True)
+    race_ids = client.race_list(2020, 4)
+```
+
+Use one synchronous client per thread. It opens sessions lazily, keeps netkeiba
+and Yahoo connections separate, and closes them and the cache on context exit.
+If you create a client outside a `with` block, call `client.close()` when done.
+
+#### Response cache
+
+Disk caching is opt-in. Pass `cache_dir` to store successfully parsed response
+text in `keibascraper.sqlite3` inside that directory. Cache hits are parsed again
+with the installed rules and do not consume a request or incur a delay.
+
+| `cache_ttl` key | Page | Default lifetime when enabled |
+| --- | --- | --- |
+| `entry` | Race card | 10 minutes |
+| `result` | Race result | 30 days |
+| `horse` | Pedigree | 30 days |
+| `history` | Horse race history | 24 hours |
+| `cal` | Monthly calendar | 24 hours |
+| `odds` | Odds | Disabled |
+
+Supply per-page lifetimes in seconds. Zero bypasses both reading and writing
+for that type. Use a shorter lifetime or force a refresh for recent results
+that may change. A horse lookup manages the pedigree and race history separately.
+`force_refresh=True` bypasses reads on both `load` and `race_list`. Only a
+successful fetch and parse replaces a saved page. Errors propagate to the caller.
+An expired page is never served and is replaced on the next successful fetch.
+
+```python
+with ks.Client(cache_dir="./keiba-cache") as client:
+    client.clear_cache("result", "202006030711")  # one race
+    client.clear_cache("cal", "2020-04")           # one month (YYYY-MM)
+    client.clear_cache("horse", "1994108729")     # pedigree and history
+    client.clear_cache("entry")                    # all race cards
+    # client.clear_cache()                         # all cached responses
+```
+
+`clear_cache` returns the number of deleted pages. It leaves other files in
+the directory untouched. Cache storage failures raise `ks.CacheError`.
+
+#### Request policy
+
+- `interval` defaults to 2.5 seconds between request starts across the client,
+  including retries. The first request starts immediately.
+- `timeout` defaults to 20 seconds per attempt.
+- `retries` defaults to 2 additional attempts. Set it to 0 to disable retries.
+  Timeouts, transient connection errors and HTTP 408, 429, 500, 502, 503 and
+  504 are retried. The delay doubles from 1 second up to 32 seconds, respecting
+  longer `Retry-After` values and the configured interval. Permanent errors
+  such as HTTP 403, certificate errors and parse failures are not retried.
+  Exhausted requests raise `ks.FetchError` with the original cause.
 
 ### Create table query generation for SQLite
 
