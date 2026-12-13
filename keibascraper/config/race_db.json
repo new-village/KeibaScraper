@@ -36,20 +36,20 @@
         },{
             "col_name" : "race_time",
             "alias": "発走時刻",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "var_type" : "text",
             "reg" : "発走 : (\\d+:\\d+)"
         },{
             "col_name" : "type",
             "alias": "コース種別",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "post_func": {"name": "convert_type", "args": ["type"]},
             "var_type" : "text",
             "reg" : "^芝|^ダ|^障"
         },{
             "col_name" : "length",
             "alias": "コース距離",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "var_type" : "integer",
             "reg" : "\\d{3,4}"
         },{
@@ -61,19 +61,19 @@
         },{
             "col_name" : "handed",
             "alias": "回り",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "var_type" : "text",
             "reg" : "(右|左)"
         },{
             "col_name": "weather",
             "alias": "天候",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "var_type" : "text",
             "reg" : "晴|曇|小雨|雨|小雪|雪"
         },{
             "col_name" : "condition",
             "alias": "馬場",
-            "selector" : "dl.racedata dd p diary_snap_cut span",
+            "selector" : "dl.racedata dd p span",
             "var_type" : "text",
             "reg" : "良|稍|稍重|重|不良"
         },{

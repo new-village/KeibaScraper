@@ -110,6 +110,16 @@ def zero_fill(value):
     return value if value is not None else 0
 
 
+def get_weather(soup: Tag) -> str:
+    """Read the weather icon label or the older inline weather text."""
+    icon = soup.select_one(".Icon_Weather")
+    if icon:
+        label = icon.get("aria-label") or icon.get("title")
+        if label:
+            return label
+    return soup.get_text(strip=True)
+
+
 def get_title(soup: Tag) -> str:
     """ description
     """

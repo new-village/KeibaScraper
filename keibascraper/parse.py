@@ -215,6 +215,13 @@ class HTMLParser(BaseParser):
         # so match by substring instead of exact string.
         if soup.find(string=lambda s: isinstance(s, str) and "該当するデータはありません" in s):
             return True
+        # Missing races can return another race from the same meeting.
+        if self.data_type == "race_db" and self.entity_id:
+            active = soup.select_one("div.race_num a.active[href]")
+            if active:
+                race_id = active["href"].rstrip("/").split("/")[-1]
+                if race_id != self.entity_id:
+                    return True
         if not soup.select_one(self.validator):
             return True
         return False

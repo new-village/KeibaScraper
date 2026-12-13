@@ -2,8 +2,17 @@
 
 import os
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 import keibascraper
+from keibascraper.load import HorseLoader
+
+
+class TestMissingHorse(unittest.TestCase):
+    def test_missing_horse_page(self):
+        missing = "<html><body>該当するデータはありません</body></html>"
+        with patch.object(HorseLoader, "load_contents", return_value=missing):
+            with self.assertRaisesRegex(RuntimeError, "No valid data found"):
+                keibascraper.load("horse", "0000000000")
 
 
 @unittest.skipUnless(os.getenv('KEIBASCRAPER_LIVE_TESTS'), 'set KEIBASCRAPER_LIVE_TESTS=1 to run live netkeiba tests')

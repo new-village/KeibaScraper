@@ -70,6 +70,7 @@
             "alias": "天候",
             "selector" : "div.RaceData01",
             "var_type" : "text",
+            "pre_func": {"name": "get_weather", "args": ["weather"]},
             "reg" : "晴|曇|小雨|雨|小雪|雪"
         },{
             "col_name" : "condition",
