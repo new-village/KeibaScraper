@@ -1,9 +1,9 @@
 # KeibaScraper 4
 
-[![Test](https://github.com/new-village/KeibaScraper/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/test.yaml)
+[![CI](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml)
 [![PyPI](https://img.shields.io/pypi/v/keibascraper)](https://pypi.org/project/keibascraper/)
 
-[English](https://github.com/new-village/KeibaScraper/blob/v4.0.0/README.md) · [項目一覧](https://github.com/new-village/KeibaScraper/blob/v4.0.0/Schema.md)
+[English](./README.md) · [項目一覧](./Schema.md) · [開発・リリース手順](./CONTRIBUTING.md)
 
 [JRA公式サイト](https://jra.jp/)からレースと競走馬の情報を取得し、型定義付きのPython辞書を返します。v4はPython 3.10以上に対応し、取得元をJRAに限定しています。v3とは互換性がありません。v3の12桁のレースIDは使えないため、開催日を含む16桁のIDを取得し直してください。出走履歴は `load("horse", horse_id)` で血統と一緒に返します。netkeibaからの取得とSQL生成は廃止しました。
 
@@ -96,8 +96,7 @@ for row in odds["trifecta"][:3]:
 race, _ = ks.load("result", race_id)
 for payout in race["payouts"] or []:
     market = payout["bet_type"]
-    match = next((row for row in odds[market]
-                  if row["numbers"] == payout["numbers"]), None)
+    match = next((row for row in odds[market] if row["numbers"] == payout["numbers"]), None)
     print(market, payout["numbers"], match, payout["payout_yen"])
 ```
 
@@ -118,7 +117,11 @@ for payout in race["payouts"] or []:
 ```bash
 python -m pip install -e .
 python -m unittest
-python -m pip install mypy types-requests coverage
+python -m pip install -r checks/requirements.txt
+python -m ruff check .
+python -m ruff format --check .
+python -m checks.readme
+python -m unittest discover -s checks
 python -m mypy --strict keibascraper checks/typing_api.py
 python -m checks.schema_docs
 python -m coverage run --branch --source=keibascraper -m unittest
@@ -127,4 +130,4 @@ python -m coverage report --fail-under=90
 
 ## ライセンス
 
-[Apache-2.0](https://github.com/new-village/KeibaScraper/blob/v4.0.0/LICENSE)
+[Apache-2.0](./LICENSE)

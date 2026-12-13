@@ -1,3 +1,3 @@
-include README.ja.md Schema.md mypy.ini
+include CONTRIBUTING.md checks/requirements.txt README.ja.md Schema.md mypy.ini
 recursive-include checks *.py
 recursive-include test *.py *.html

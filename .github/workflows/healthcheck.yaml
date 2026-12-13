@@ -1,0 +1,41 @@
+name: JRA health check
+
+on:
+  schedule:
+    - cron: "17 0 1 * *" # First day of each month, 09:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: jra-health-check
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install .
+      - name: Check published JRA pages
+        id: live
+        run: python -m checks.healthcheck
+      - name: Open one issue for an unresolved failure
+        if: failure() && steps.live.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="[JRA] Monthly health check failed"
+          titles=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null) | .title')
+          if ! grep -Fxq "$title" <<< "$titles"; then
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            gh issue create --title "$title" --body "See [the failed run]($url). Check JRA availability and the affected parser. Close this issue after recovery."
+          fi

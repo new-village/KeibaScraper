@@ -1,9 +1,9 @@
 # KeibaScraper 4
 
-[![Test](https://github.com/new-village/KeibaScraper/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/test.yaml)
+[![CI](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml)
 [![PyPI](https://img.shields.io/pypi/v/keibascraper)](https://pypi.org/project/keibascraper/)
 
-[日本語](https://github.com/new-village/KeibaScraper/blob/v4.0.0/README.ja.md) · [Record reference](https://github.com/new-village/KeibaScraper/blob/v4.0.0/Schema.md)
+[日本語](./README.ja.md) · [Record reference](./Schema.md) · [Development and releases](./CONTRIBUTING.md)
 
 KeibaScraper reads race and horse data from [JRA](https://jra.jp/) into typed Python dictionaries. Version 4 requires Python 3.10+ and uses JRA exclusively. Version 4 breaks compatibility with v3. Replace 12-digit race IDs with new 16-digit IDs that include the race date. Use `load("horse", horse_id)` to get both pedigree and history. Support for netkeiba and SQL generation has been removed.
 
@@ -96,8 +96,7 @@ for row in odds["trifecta"][:3]:
 race, _ = ks.load("result", race_id)
 for payout in race["payouts"] or []:
     market = payout["bet_type"]
-    match = next((row for row in odds[market]
-                  if row["numbers"] == payout["numbers"]), None)
+    match = next((row for row in odds[market] if row["numbers"] == payout["numbers"]), None)
     print(market, payout["numbers"], match, payout["payout_yen"])
 ```
 
@@ -118,7 +117,11 @@ Run these commands from the repository root with Python 3.13. CI tests Python 3.
 ```bash
 python -m pip install -e .
 python -m unittest
-python -m pip install mypy types-requests coverage
+python -m pip install -r checks/requirements.txt
+python -m ruff check .
+python -m ruff format --check .
+python -m checks.readme
+python -m unittest discover -s checks
 python -m mypy --strict keibascraper checks/typing_api.py
 python -m checks.schema_docs
 python -m coverage run --branch --source=keibascraper -m unittest
@@ -127,4 +130,4 @@ python -m coverage report --fail-under=90
 
 ## License
 
-[Apache-2.0](https://github.com/new-village/KeibaScraper/blob/v4.0.0/LICENSE)
+[Apache-2.0](./LICENSE)
