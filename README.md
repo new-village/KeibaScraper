@@ -94,6 +94,12 @@ To use keibascraper, import the library and use the `load` function to fetch and
 [{'race_date': '20151227', 'race_name': '有馬記念', 'rank': 8, ...}, {...}, ...]
 ```
 
+### Missing data and race results (3.1.7)
+
+- Odds are matched by horse number. A runner listed in only one market has `None` for the missing prices.
+- In results, `diff_time` is the time in seconds behind the winner of that race. It is `None` if the winner's time or the runner's time is unavailable.
+- A runner's composite `id` is `None` if the race ID or horse number is missing. Check for this before storing the row under a primary key.
+
 ### Bulk Data Loading
 
 To load multiple races in bulk, you can use the `race_list` function to retrieve a list of race IDs for a specific year and month.
@@ -120,6 +126,19 @@ The `create_table_sql` function generates an SQL query string for creating a tab
 >>> print(query)
 CREATE TABLE IF NOT EXISTS entry (bracket text, ... weight_diff integer);
 ```
+
+### SQLite indexes
+
+After creating the tables, use the same connection to create their indexes.
+
+```python
+for table in ("entry", "result", "history"):
+    connection.executescript(keibascraper.create_index_sql(table))
+```
+
+As of 3.1.7, index names include the table name (e.g. `idx_result_race_id`).
+Upgrading the package leaves existing databases unchanged. If you used older versions,
+check for equivalent indexes named `race_id` or `horse_id` before adding new ones.
 
 ## API Reference
 

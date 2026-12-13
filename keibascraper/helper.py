@@ -149,33 +149,25 @@ def create_uid(race_id, horse_number):
         horse_number (int): Horse number.
 
     Returns:
-        str: Unique identifier string.
+        str or None: Missing components cannot identify a runner.
     """
+    if race_id is None or horse_number is None:
+        return None
+    if not str(race_id).strip() or not str(horse_number).strip():
+        return None
     return f"{race_id}{str(horse_number).zfill(2)}"
 
 
-FIRST_RAP_TIME = 0.0
-
-
-def set_diff_time(rank, rap_time):
-    """
-    Calculate the time difference from the first-place horse.
-
-    Parameters:
-        rank (int): Rank of the horse.
-        rap_time (float): Recorded time of the horse.
-
-    Returns:
-        float: Time difference from the first-place horse.
-    """
-    global FIRST_RAP_TIME
-    if rank == 1 and rap_time is not None:
-        FIRST_RAP_TIME = rap_time
-        return 0.0
-    elif rap_time is not None:
-        return rap_time - FIRST_RAP_TIME
-    else:
-        return None
+def set_diff_times(records):
+    """Compute margins using only the winner of this race, in any row order."""
+    winner_time = next(
+        (row["rap_time"] for row in records
+         if row["rank"] == 1 and row["rap_time"] is not None),
+        None,
+    )
+    for row in records:
+        time = row["rap_time"]
+        row["diff_time"] = None if winner_time is None or time is None else time - winner_time
 
 
 def convert_type(type_abbr):
@@ -294,22 +286,13 @@ def create_table_sql(data_type=None):
 
 
 def create_index_sql(data_type=None):
-    """ The function generate create index SQL strings based on SQLite3 by config file.
-    :param data_type: Data Type is identifier of data types such as ENTRY, ODDS, RACE and RESULT.
-    """
-    # Validating Arguments
-    if data_type == "entry":
-        sql = "CREATE INDEX IF NOT EXISTS race_id ON ENTRY (race_id); " \
-        "CREATE INDEX IF NOT EXISTS horse_id ON ENTRY (horse_id);"
-    elif data_type == "odds":
-        sql = ""
-    elif data_type == "result":
-        sql = "CREATE INDEX IF NOT EXISTS race_id ON RESULT (race_id);" \
-        "CREATE INDEX IF NOT EXISTS horse_id ON RESULT (horse_id);"
-    elif data_type == "history":
-        sql = "CREATE INDEX IF NOT EXISTS race_id ON RESULT (race_id);" \
-        "CREATE INDEX IF NOT EXISTS horse_id ON RESULT (horse_id);"
-    else:
+    """Build table-specific SQLite indexes without colliding across tables."""
+    if data_type == "odds":
+        return ""
+    if data_type not in ("entry", "result", "history"):
         raise ValueError(f"Unexpected data type: {data_type}")
 
-    return sql
+    return " ".join(
+        f"CREATE INDEX IF NOT EXISTS idx_{data_type}_{column} ON {data_type} ({column});"
+        for column in ("race_id", "horse_id")
+    )

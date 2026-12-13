@@ -1,7 +1,6 @@
 # parse.py
 
 import json
-import itertools
 import jq
 from bs4 import BeautifulSoup, Tag
 
@@ -198,6 +197,8 @@ class HTMLParser(BaseParser):
 
         if not records:
             raise RuntimeError(f"No valid data found for {self.data_type} with ID {self.entity_id}")
+        if self.data_type == "result":
+            set_diff_times(records)
         return records
 
     def is_invalid_data(self, soup):
@@ -250,25 +251,34 @@ class JSONParser(BaseParser):
         if self.is_invalid_data(data):
             raise RuntimeError(f"No valid data found for {self.data_type} with ID {self.entity_id}")
 
-        records = []
-
-        # Extract data for each column
-        columns_data = []
+        # Each market can omit runners or list them in a different order.
+        # Join by numeric horse number, preserving first-seen order.
+        markets = jq.compile(self.selector).input(data).first()
+        row_key = self.config["property"]["row_key"]
+        rows = {}
         for col in self.columns:
-            selector = col['selector']
+            if col["selector"] == "null":
+                continue
             try:
-                jq_program = jq.compile(selector)
-                column_data = jq_program.input(data).all()
-            except Exception:
-                column_data = []
-            columns_data.append(column_data)
+                pairs = jq.compile(col["selector"]).input(markets).all()
+            except ValueError as exc:
+                raise RuntimeError(f"Invalid {self.data_type} column {col['col_name']}") from exc
+            for key, value in pairs:
+                if not isinstance(key, str) or not key.isdecimal():
+                    continue
+                number = zero_suppress(key)
+                if number == "0":
+                    continue
+                record = rows.setdefault(number, {row_key: number})
+                record[col["col_name"]] = str(value) if value is not None else None
 
-        # Transpose the data and create records
-        for values in itertools.zip_longest(*columns_data):
-            record = {}
-            for col, value in zip(self.columns, values):
-                record[col['col_name']] = value
+        if not rows:
+            raise RuntimeError(f"No valid data found for {self.data_type} with ID {self.entity_id}")
 
+        records = []
+        for row in rows.values():
+            # Keep the same order as the columns in create_table_sql().
+            record = {col["col_name"]: row.get(col["col_name"]) for col in self.columns}
             # Apply pre-processing, formatting, and post-processing
             for col in self.columns:
                 col_name = col['col_name']
