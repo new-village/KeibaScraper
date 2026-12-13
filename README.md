@@ -6,7 +6,7 @@
 **keibascraper** is a Python library designed to parse data from [netkeiba.com](https://www.netkeiba.com/), a prominent Japanese horse racing website. It allows users to programmatically extract detailed information about races, entries, results, odds, and horses. Please note that depending on your usage, this may impose a significant load on netkeiba.com.
 
 
-[日本語ガイド](https://github.com/new-village/KeibaScraper/blob/v3.2.2/README.ja.md)
+[日本語版 README](https://github.com/new-village/KeibaScraper/blob/v3.2.2/README.ja.md)
 
 ## Table of Contents
 
@@ -14,12 +14,14 @@
 - [Installation](#installation)
 - [Dependencies](#dependencies)
 - [Usage](#usage)
-  - [Loading Entry Data (出走データ)](#loading-entry-data)
-  - [Loading Result Data (結果データ)](#loading-result-data)
-  - [Loading Odds Data (オッズデータ)](#loading-odds-data)
-  - [Loading Horse Data (血統データ/出走履歴データ)](#loading-horse-data)
+  - [Loading Entry Data (出走データ)](#loading-entry-data-出走データ)
+  - [Loading Result Data (結果データ)](#loading-result-data-結果データ)
+  - [Loading Odds Data (オッズデータ)](#loading-odds-data-オッズデータ)
+  - [Loading Horse Data (血統データ/出走履歴データ)](#loading-horse-data-血統データ出走履歴データ)
+  - [Reading records in 3.2.2](#reading-records-in-322)
   - [Bulk Data Loading](#bulk-data-loading)
   - [Reusing a client (3.2.1)](#reusing-a-client-321)
+  - [SQLite tables and indexes](#sqlite-tables-and-indexes)
 - [API Reference](#api-reference)
   - [`load` Function](#load-function)
   - [`race_list` Function](#race_list-function)
