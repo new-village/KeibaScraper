@@ -126,7 +126,10 @@ class Records(unittest.TestCase):
         self.assertIsNone(horse["dam_id"])
         self.assertEqual(horse["birth_date"], date(2022, 3, 21))
         foreign, domestic = history
-        self.assertIsNone(foreign[0]["race_id"])
+        self.assertEqual(foreign[0]["race_id"], "20251005XMQYSUQ5")
+        self.assertEqual(foreign[1]["race_id"], foreign[0]["race_id"])
+        self.assertIsNone(foreign[0]["race_number"])
+        self.assertIsNone(foreign[0]["track_code"])
         self.assertEqual(foreign[1]["weight_note"], "計不")
         self.assertIsNone(foreign[1]["sex"])
         self.assertEqual(domestic[0]["race_id"], "2025060105021211")
@@ -135,6 +138,52 @@ class Records(unittest.TestCase):
         self.assertEqual(domestic[1]["rank"], 1)
         self.assertEqual(domestic[1]["rating"], 120)
         self.assertIsNone(domestic[1]["pre_rating"])
+
+    def test_synthetic_ids_match_across_horses(self, request):
+        html = (
+            fixture("horse")
+            .replace("2025年10月5日", "2026年5月22日")
+            .replace("<td>仏</td>", "<td>園田</td>")
+            .replace("凱旋門賞", "3歳C1二")
+            .replace("芝2400", "ダ1400")
+        )
+        request.return_value = html
+        _, starts = ks.load("horse", HID)
+        race, row = starts[0]
+        self.assertEqual(race["race_id"], "20260522XLW5Q23W")
+        self.assertEqual(row["race_id"], race["race_id"])
+        request.return_value = (
+            html.replace("3歳C1二", "　３歳Ｃ１二 ")
+            .replace("ダ1400", "ﾀﾞ１，４００")
+            .replace("<td>重</td>", "<td>良</td>")
+            .replace("<td>17</td>", "<td>7</td>")
+            .replace("<td>14</td>", "<td>取消</td>")
+            .replace('alt="GⅠ"', 'alt="GⅡ"')
+        )
+        _, other = ks.load("horse", "2023104348")
+        self.assertNotEqual(other[0][1]["horse_id"], row["horse_id"])
+        self.assertEqual(other[0][1]["status"], "取消")
+        self.assertEqual(other[0][0]["race_id"], race["race_id"])
+        self.assertEqual(other[0][1]["race_id"], race["race_id"])
+        request.return_value = html.replace("2026年5月22日", "2026年9月4日").replace(
+            "3歳C1二", "コスモス賞C2一"
+        )
+        _, later = ks.load("horse", HID)
+        self.assertEqual(later[0][0]["race_id"], "20260904XQP3K7JC")
+        self.assertEqual(request.call_count, 3)
+
+    def test_unlinked_start_without_date(self, request):
+        request.return_value = fixture("horse").replace("2025年10月5日", "")
+        _, starts = ks.load("horse", HID)
+        race, row = starts[0]
+        self.assertIsNone(race["race_id"])
+        self.assertIsNone(row["race_id"])
+
+    def test_synthetic_id_cannot_request_jra_pages(self, request):
+        for kind in ("entry", "result", "odds"):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                ks.load(kind, "20260522XLW5Q23W")
+        request.assert_not_called()
 
     def test_history_skips_only_transfers(self, request):
         html = fixture("horse")

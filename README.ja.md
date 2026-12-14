@@ -72,7 +72,11 @@ with ks.Client() as client:
 
 **Runnerから削除した項目** — `owner`（馬主）と `breeder`（生産者）は `Horse` のプロフィールから取得してください。現在の馬主は出走時と異なる場合があります。出走履歴の `opponent_name`（相手馬名）は廃止しました。JRAの結果を取得できる場合は `load("result", race_id)` で他の出走馬を確認できます。
 
-出走馬の `horse_id` が取得できた場合に、その10桁のIDを指定します。地方・海外では `race_id=None` の場合があるので、各走の組を維持してください。JRAの履歴表では結果画面より掲載項目が少ない場合があります。現在のプロフィールで過去走の欠損を補うことはありません。
+出走馬の `horse_id` が取得できた場合に、その10桁のIDを指定します。各走の組を維持してください。JRAの履歴表では結果画面より掲載項目が少ない場合があります。現在のプロフィールで過去走の欠損を補うことはありません。
+
+地方・海外のレースなど、JRAの結果リンクがない履歴では、`Race` と `Runner` に同じ**疑似レースID**が入ります。例えば2026年5月22日の園田「3歳C1二」は `20260522XLW5Q23W` です。9文字目の `X` で判別できます。開催日も欠けている場合は両方とも `None` です。`entry`・`result`・`odds` に指定できるのは数字16桁のJRAレースIDだけです。
+
+開催日・競馬場・レース名・コース種別・距離の5項目が同じなら、馬が違っても同じIDになります。JRAがレース名を省略した場合など、別のレースで5項目が一致することもあるため、データを結合する際は注意してください。詳しくは[IDの生成規則](./Schema.md#synthetic-race-ids)をご覧ください。
 
 ```python
 import keibascraper as ks
@@ -80,7 +84,7 @@ import keibascraper as ks
 horse, history = ks.load("horse", "2022105102")
 print(horse["horse_name"], horse["sire_name"], horse["dam_name"])
 for race, row in history:
-    print(race["race_date"], race["place"], row["rank"])
+    print(race["race_id"], race["race_date"], race["place"], row["rank"])
 ```
 
 ## 全8券種のオッズ

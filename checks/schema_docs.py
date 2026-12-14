@@ -18,7 +18,8 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
   `pre_rating` is the pre-race rating on a Grade 1 entry. `rating` measures
   performance in that race and appears in results and horse history when published.
 - `horse` returns `HorseData = tuple[Horse, list[tuple[Race, Runner]]]`.
-  A start without a JRA result link keeps its pair and has two null race IDs.
+  A start without a JRA result link uses the same [synthetic race ID](#synthetic-race-ids)
+  for both records. Both IDs are `None` if the date is also missing.
   `Runner.sex` comes from the start, `Horse.sex` from the current profile.
   `owner` and `breeder` belong to the horse profile only. For other runners,
   use `load("result", race_id)` when a JRA result is available.
@@ -42,6 +43,22 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
   `win_popularity` reflects the screen at the time it was published.
 - `corner_order` preserves the whole field's notation. `corner_positions`
   lists the individual runner's positions. Both follow source order.
+
+## Synthetic race IDs
+
+The format is `YYYYMMDD` + `X` + seven uppercase Base32 characters.
+Use these IDs only for history. The race lookup APIs require 16 decimal digits.
+
+1. Build an array in the order `[YYYYMMDD, place, race_name, surface, distance_m]`.
+   The date is a string, the distance is an integer and missing fields use JSON `null`.
+   Normalize text to Unicode NFKC and strip surrounding whitespace.
+2. Encode compact JSON as UTF-8 with no ASCII escaping of non-ASCII characters.
+   For example, `["20260522","園田","3歳C1二","ダ",1400]` gives `20260522XLW5Q23W`.
+3. Compute SHA-256, Base32-encode the raw digest and take the first seven characters.
+
+The horse, finishing position, grade, field size and track condition do not affect the ID.
+Identical inputs yield identical IDs even for distinct races. Corrections to the
+five inputs can change an ID. Keep the original history pairs when matching is ambiguous.
 """
 
 

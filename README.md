@@ -72,7 +72,11 @@ with ks.Client() as client:
 
 **Runner fields removed** — Read `owner` and `breeder` from the current `Horse` profile. The owner may have changed since the race. History no longer returns `opponent_name`. Use `load("result", race_id)` for other runners when a JRA result is available.
 
-Pass a 10-digit `horse_id` from a runner when available. Keep each history pair together. Local and overseas races can have `race_id=None`. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
+Pass a 10-digit `horse_id` from a runner when available. Keep each history pair together. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
+
+When a start has no JRA result link, as often happens for local and overseas races, both `Race` and `Runner` get the same **synthetic race ID**. For example, `20260522XLW5Q23W` identifies the Sonoda history row for 3歳C1二 on May 22, 2026. The ninth character is `X`. If the date is also missing, both IDs remain `None`. Only 16-digit JRA IDs work with `entry`, `result` and `odds`.
+
+The ID depends on the date, venue, race name, surface and distance. Different horses with the same five values get the same ID. Separate races can share those values, especially when JRA abbreviates names. Check for ambiguity before merging records. See the [ID format](./Schema.md#synthetic-race-ids).
 
 ```python
 import keibascraper as ks
@@ -80,7 +84,7 @@ import keibascraper as ks
 horse, history = ks.load("horse", "2022105102")
 print(horse["horse_name"], horse["sire_name"], horse["dam_name"])
 for race, row in history:
-    print(race["race_date"], race["place"], row["rank"])
+    print(race["race_id"], race["race_date"], race["place"], row["rank"])
 ```
 
 ## All eight markets

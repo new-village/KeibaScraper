@@ -1,6 +1,10 @@
 """JRA profiles and the individual starts published on the same page."""
 
+import base64
+import hashlib
+import json
 import re
+from unicodedata import normalize
 
 from bs4 import Tag
 
@@ -43,6 +47,19 @@ def _columns(table: Tag) -> list[str | None]:
     return columns
 
 
+def _synthetic_id(race: Race) -> str | None:
+    """Keep this encoding stable across releases and independent of the horse."""
+    if race["race_date"] is None:
+        return None
+    date_key = race["race_date"].strftime("%Y%m%d")
+    labels = (race["place"], race["race_name"], race["surface"])
+    normalized = [normalize("NFKC", label).strip() if label else None for label in labels]
+    fields = [date_key, *normalized, race["distance_m"]]
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(payload).digest()
+    return date_key + "X" + base64.b32encode(digest)[:7].decode("ascii")
+
+
 def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runner] | None:
     cells = tr.find_all("td", recursive=False)
     if len(cells) != len(columns):
@@ -77,11 +94,13 @@ def _start(tr: Tag, horse: Horse, columns: list[str | None]) -> tuple[Race, Runn
     race["race_name"] = values["race"] or None
     race["grade"] = grade(race_cell)
     race["surface"] = re.sub(r"[\d,]+.*", "", values["dist"]) or None
-    race["distance_m"] = integer(values["dist"])
+    race["distance_m"] = integer(normalize("NFKC", values["dist"]))
     race["track_condition"] = values["baba"] or None
     race["head_count"] = integer(values["num"])
+    if rid is None:
+        race["race_id"] = _synthetic_id(race)
     row = runner(
-        rid,
+        race["race_id"],
         place=values["place"],
         jockey=fields["jockey"],
         weight=values["h_weight"],

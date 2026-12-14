@@ -35,7 +35,7 @@ class CornerPosition(TypedDict):
 
 
 class Race(TypedDict):
-    race_id: str | None  # entry/result は必ず16桁。競走馬ページでは欠ける場合がある
+    race_id: str | None  # JRAの16桁ID。結果リンクのない履歴は日付付きの疑似ID、日付もなければNone
     race_date: date | None
     race_time: time | None  # 発走時刻（日本時間）
     track_code: str | None
@@ -139,5 +139,5 @@ class Horse(TypedDict):
 
 
 # 競走馬ページの1走は、そのレースと対象馬の出走行を対にして返す。
-# race_id のない地方・海外も組のまま扱い、None 同士で結合しない。
+# 疑似IDは異なるレースで一致することがあるため、元の組を維持する。
 HorseData = tuple[Horse, list[tuple[Race, Runner]]]
