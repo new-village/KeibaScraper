@@ -78,6 +78,9 @@ class ResponseCache:
                             cached["_fetched_date"] = datetime.fromtimestamp(row[0], JST).strftime(
                                 "%Y%m%d"
                             )
+                        if kind == "cal" and len(entity) == 6:
+                            # Old monthly lists assumed 12 races per meeting.
+                            cached = cached.get("listed_ids") if isinstance(cached, dict) else None
                         if kind == "cal" and not (
                             isinstance(cached, list) and all(isinstance(v, str) for v in cached)
                         ):
@@ -90,7 +93,8 @@ class ResponseCache:
         body = fetch()
         result = parse(body)
         # Serialize a complete, validated snapshot only at the storage boundary.
-        stored = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+        payload = {"listed_ids": body} if kind == "cal" and len(entity) == 6 else body
+        stored = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
         try:
             with self.db:
                 self.db.execute(

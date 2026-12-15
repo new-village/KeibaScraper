@@ -28,7 +28,7 @@ for row in runners:
     print(row["horse_id"], row["horse_name"], row["rank"])
 ```
 
-A month returns **candidates** for races 1–12 per published meeting day. Fetch and process one race at a time. If a meeting moves to another date, get new IDs for that date.
+Monthly and daily queries use the race numbers on JRA's selection pages. A monthly query makes one additional request per listed meeting day at each track. It skips races removed from the list and preserves the original numbers of later races. If a meeting moves to another date, get new IDs for that date. A direct result request raises `DataNotFoundError` when JRA explicitly reports no information for that race.
 
 ```python
 import keibascraper as ks

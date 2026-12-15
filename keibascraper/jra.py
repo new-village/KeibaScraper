@@ -67,6 +67,7 @@ def page(html: str, kind: str, entity: str) -> BeautifulSoup:
         "まだ発表されていません",
         "まだ掲載されていません",
         "該当するデータがありません",
+        "指定されたレースでは該当する情報がありません",
     ):
         if notice in html and not doc.select_one(".race_header, #horse_detail"):
             raise DataNotFoundError(kind, entity, notice)
@@ -115,7 +116,7 @@ def race_links(doc: Tag, prefix: str, kind: str) -> dict[str, str]:
     found = {}
     for link in doc.select("tbody .race_num a"):
         match = pattern.search(str(link.get("href")) + str(link.get("onclick")))
-        if not match:
+        if not match or not 1 <= int(match[1]) <= 12:
             raise ParseError("Invalid race link or mismatched meeting")
         found[prefix + match[1]] = match[0]
     if not found:
@@ -136,13 +137,15 @@ def calendar(target: date, monthly: bool, fetch: Callable[[str, str], str]) -> l
         token = cname("pw01skl" + ("10" if ym < this_month else "00") + ym)
         found.update(meetings(read("s", token), "s", target))
     if target >= current or (monthly and ym == this_month):
-        found.update(meetings(read("d", cname("pw01dli00")), "d", target))
-    if monthly:
-        return [
-            f"{prefix}{n:02}" for prefix in sorted(found) if prefix.startswith(ym) for n in range(1, 13)
-        ]
+        entries = meetings(read("d", cname("pw01dli00")), "d", target)
+        # Past entry cards can still list races removed from the results.
+        today_key = current.strftime("%Y%m%d")
+        found.update((prefix, token) for prefix, token in entries.items() if prefix[:8] >= today_key)
+    # A meeting can lose individual races or end early. Only the selection
+    # page lists the actual race numbers, including gaps after cancellations.
+    period = ym if monthly else target.strftime("%Y%m%d")
     ids: set[str] = set()
     for prefix, token in sorted(found.items()):
-        if prefix.startswith(target.strftime("%Y%m%d")):
+        if prefix.startswith(period):
             ids.update(race_links(read(token[4], token), prefix, token[4]))
     return sorted(ids)

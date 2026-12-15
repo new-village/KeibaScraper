@@ -266,7 +266,7 @@ class Client:
     def race_list(
         self, year: Number, month: Number, day: Number | None = None, *, force_refresh: bool = False
     ) -> list[str]:
-        """Return monthly candidates or published races for one day (JST)."""
+        """Return the races listed by JRA for a month or one day (JST)."""
         self._ensure_open()
         target = date(number(year), number(month), 1 if day is None else number(day))
         monthly = day is None
@@ -296,6 +296,6 @@ def load(data_type: Kind, entity_id: str) -> LoadData:
 
 
 def race_list(year: Number, month: Number, day: Number | None = None) -> list[str]:
-    """Return monthly candidates or published races for one day (JST)."""
+    """Return the races listed by JRA for a month or one day (JST)."""
     with Client() as client:
         return client.race_list(year, month, day)
