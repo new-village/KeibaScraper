@@ -108,18 +108,28 @@ For live odds, the scraper compares the displayed update date with the first eig
 
 The snapshot counts one vote per selection across all markets, including `00:00`. It ignores `None` and breaks ties in the market order above. If no page shows the race start time, final rows have `None`. A snapshot with no usable times also has `None`.
 
-The start time is a sorting value. It does not tell you when final odds became available. Record your own observation timestamps to distinguish advance quotes or backtest decisions before the start.
+### Recording when you collected the odds
+
+Several snapshots can share the same `source_time`, especially before race day. The start time used for final odds does not tell you when JRA published them. Record one timezone-aware `collected_at` per snapshot, immediately after all eight markets return. The example uses `force_refresh=True` so the timestamp reflects a fresh fetch even if you enable odds caching.
+
+This example also compares final odds with payouts. Before the race, omit the `result` call and the payout loop.
 
 ```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import keibascraper as ks
 
 race_id = "2025060105021211"
-odds = ks.load("odds", race_id)
-print(odds["race_id"], odds["source_time"])
+with ks.Client() as client:
+    odds = client.load("odds", race_id, force_refresh=True)
+    observation = {"collected_at": datetime.now(ZoneInfo("Asia/Tokyo")), "odds": odds}
+    race, _ = client.load("result", race_id)
+
+print(odds["race_id"], odds["source_time"], observation["collected_at"])
 for row in odds["trifecta"][:3]:
     print(row["numbers"], row["odds"], row["source_time"])
 
-race, _ = ks.load("result", race_id)
 for payout in race["payouts"] or []:
     market = payout["bet_type"]
     match = next((row for row in odds[market] if row["numbers"] == payout["numbers"]), None)
@@ -128,9 +138,32 @@ for payout in race["payouts"] or []:
 
 ## Requests and errors
 
-Use one `Client` per thread for repeated calls. Respect JRA's usage conditions and limit traffic. Defaults are `interval=2.5` seconds between request starts (one slot per odds batch), `timeout=20` and `retries=2` for transient failures. One-off calls create a new client each time.
+### Request spacing and retries
 
-Storage is off by default. With `Client(cache_dir=".cache")`, results and horses last 30 days, completed calendar periods one day. Entries always bypass storage. Odds are live unless you set `cache_ttl={"odds": 60}` in seconds. `force_refresh=True` on client methods refreshes the entire requested dataset. `client.clear_cache()` removes stored records.
+Reuse one `Client` per thread when fetching multiple races. Respect JRA's usage conditions and limit traffic. By default, the client spaces request starts at least 2.5 seconds apart (`interval=2.5`). The seven requests for an odds snapshot start together and count as one batch. No extra `sleep` is needed in a loop using the same client. Separate calls to `ks.load` or `ks.race_list` create new clients and do not share this interval.
+
+The default timeout is 20 seconds (`timeout=20`). The client retries up to twice (`retries=2`) on timeouts, connection errors other than SSL errors, and HTTP 408, 429, 500, 502, 503 or 504. Exponential backoff starts at 1 second and doubles up to 32 seconds. The client waits longer when required by `Retry-After` or the request interval.
+
+### Reusing cached pages
+
+Caching is off by default. Set `cache_dir` to reuse data across runs. In the example below, the second call parses the cached result page without contacting JRA.
+
+```python
+import keibascraper as ks
+
+race_id = "2025060105021211"
+with ks.Client(cache_dir=".cache") as client:
+    race, runners = client.load("result", race_id)
+    cached_race, cached_runners = client.load("result", race_id)
+```
+
+SQLite stores the latest successfully parsed HTML and its save time for each data type and ID. The current parser runs again on each cache hit. A refresh replaces the previous copy. Pages that fail to parse are never saved.
+
+- Results and horse pages are reusable for 30 days. Race ID lists for completed days and months are reusable for one day.
+- Entries always bypass the cache. To cache odds for 60 seconds, pass `cache_ttl={"odds": 60}` alongside `cache_dir`.
+- Pass `force_refresh=True` to a client method to fetch fresh data. Use `client.clear_cache()` to delete all cached records.
+
+### Exceptions
 
 - `ValueError` indicates invalid input.
 - `DataNotFoundError` includes `data_type` and `entity_id` for unavailable data.

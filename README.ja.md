@@ -108,18 +108,28 @@ for race, row in history:
 
 全体の時刻は全券種の買い目を1行ずつ数えて決めます。`00:00` を含め、`None` は除きます。同数の場合は上記の券種順で先に出た時刻を返します。どの画面にも発走時刻がない場合、最終オッズの各行は `None` です。時刻のある行がなければ全体も `None` です。
 
-最終オッズの発走時刻は並べ替え用の値です。実際に最終オッズが公表された時刻はわかりません。前日中の複数の取得を区別したり、発走前の購入判定を検証したりする場合は、取得日時を別途記録してください。
+### オッズの取得日時を記録する
+
+前日オッズなど、複数回取得しても `source_time` が同じになる場合があります。最終オッズの発走時刻からも、JRAが公表した時刻はわかりません。全8券種の取得が完了した直後に、取得1回につき1つの `collected_at` をタイムゾーン付きで記録します。下の例では、オッズのキャッシュが有効な場合も最新のデータを取得するように `force_refresh=True` を指定しています。
+
+この例では最終オッズと払戻金も照合します。発走前に使う場合は、`result` の取得と払戻金のループを省いてください。
 
 ```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import keibascraper as ks
 
 race_id = "2025060105021211"
-odds = ks.load("odds", race_id)
-print(odds["race_id"], odds["source_time"])
+with ks.Client() as client:
+    odds = client.load("odds", race_id, force_refresh=True)
+    observation = {"collected_at": datetime.now(ZoneInfo("Asia/Tokyo")), "odds": odds}
+    race, _ = client.load("result", race_id)
+
+print(odds["race_id"], odds["source_time"], observation["collected_at"])
 for row in odds["trifecta"][:3]:
     print(row["numbers"], row["odds"], row["source_time"])
 
-race, _ = ks.load("result", race_id)
 for payout in race["payouts"] or []:
     market = payout["bet_type"]
     match = next((row for row in odds[market] if row["numbers"] == payout["numbers"]), None)
@@ -128,9 +138,32 @@ for payout in race["payouts"] or []:
 
 ## 通信と例外
 
-繰り返し取得するときはスレッドごとに1つの `Client` を使ってください。JRAの利用条件を守り、アクセス頻度を抑えてください。既定値は通信開始間隔が `interval=2.5` 秒（全券種の一括取得を1回と数えます）、タイムアウトが `timeout=20` 秒、一時的な失敗時の再試行が `retries=2` 回です。通常関数は呼ぶたびに新しいクライアントを作成します。
+### 通信間隔と再試行
 
-保存は既定で無効です。`Client(cache_dir=".cache")` では結果と競走馬を30日間、終了した期間の開催一覧を1日間保存します。出馬表は常に取り直します。オッズは秒単位で `cache_ttl={"odds": 60}` のように指定した場合のみ保存します。クライアントの各メソッドで `force_refresh=True` を指定すると対象全体を再取得します。`client.clear_cache()` で保存済みデータを削除できます。
+複数のレースを取得するときは、スレッドごとに1つの `Client` を使い回してください。JRAの利用条件を守り、アクセス頻度を抑えてください。既定では通信開始の間隔を2.5秒以上空けます（`interval=2.5`）。オッズの7画面は同時に取得を開始し、まとめて1回と数えます。同じクライアントを使うループでは、追加の `sleep` は不要です。`ks.load` や `ks.race_list` は呼び出すたびに新しいクライアントを作るため、呼び出し間で通信間隔を共有しません。
+
+タイムアウトの既定値は20秒（`timeout=20`）です。タイムアウト、SSLエラーを除く接続エラー、HTTP 408・429・500・502・503・504 では、既定で最大2回再試行します（`retries=2`）。指数バックオフによる待ち時間は1秒から始まり、最大32秒まで倍増します。`Retry-After` や通信間隔の設定でさらに長い待ち時間が必要な場合は、そちらを優先します。
+
+### キャッシュの再利用
+
+キャッシュは既定で無効です。`cache_dir` を指定すると、次回の実行時にもデータを再利用できます。下の例では、2回目の呼び出しで保存済みの結果ページを再解析するため、JRAへの通信は発生しません。
+
+```python
+import keibascraper as ks
+
+race_id = "2025060105021211"
+with ks.Client(cache_dir=".cache") as client:
+    race, runners = client.load("result", race_id)
+    cached_race, cached_runners = client.load("result", race_id)
+```
+
+解析に成功したHTMLと保存日時を、データ種別とIDごとにSQLiteに記録します。読み出すたびに現在のパーサーで再解析します。更新時は前の内容を上書きし、解析に失敗したページは保存しません。
+
+- レース結果と競走馬のページは30日間、終了した日・月のレースID一覧は1日間再利用できます。
+- 出馬表は常に取り直します。オッズを60秒間保存するには、`cache_dir` と併せて `cache_ttl={"odds": 60}` を指定します。
+- クライアントのメソッドに `force_refresh=True` を指定すると再取得します。`client.clear_cache()` でキャッシュをすべて削除できます。
+
+### 例外
 
 - `ValueError` は入力値が不正な場合です。
 - `DataNotFoundError` は未掲載などの場合に `data_type` と `entity_id` を含みます。
