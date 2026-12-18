@@ -153,8 +153,16 @@ def parse_horse(html: str, hid: str) -> HorseData:
         if re.search(r"未出走|出走.*(?:ありません|ございません)", text(doc, "#horse_detail")):
             return horse, []
         raise ParseError(f"Missing history for {hid}")
-    columns = _columns(table)
     rows = table.select("tbody > tr")
+    # Before a horse's debut JRA may replace the entire history with one notice.
+    if (
+        len(rows) == 1
+        and not table.find("thead")
+        and len(rows[0].find_all("td")) == 1
+        and text(rows[0], "td > .no_data") == "該当するデータがありません。"
+    ):
+        return horse, []
+    columns = _columns(table)
     if not rows and "未出走" not in text(doc, "#horse_detail"):
         raise ParseError("Missing horse history rows")
     return horse, [start for tr in rows if (start := _start(tr, horse, columns)) is not None]

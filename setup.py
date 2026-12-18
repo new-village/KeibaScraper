@@ -2,7 +2,7 @@ from pathlib import Path
 
 from setuptools import setup
 
-VERSION = "4.0.6"
+VERSION = "4.0.7"
 REPO = "https://github.com/new-village/KeibaScraper"
 README = Path("README.md").read_text(encoding="utf-8")
 

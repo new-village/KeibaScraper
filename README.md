@@ -72,7 +72,7 @@ with ks.Client() as client:
 
 **Runner fields removed** — Read `owner` and `breeder` from the current `Horse` profile. The owner may have changed since the race. History no longer returns `opponent_name`. Use `load("result", race_id)` for other runners when a JRA result is available.
 
-Pass a 10-digit `horse_id` from a runner when available. Keep each history pair together. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
+Pass a 10-digit `horse_id` from a runner when available. If JRA shows no starts for a horse before its debut, `load("horse", horse_id)` returns the profile and pedigree with an empty history list (`[]`). Keep each history pair together. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
 
 When a start has no JRA result link, as often happens for local and overseas races, both `Race` and `Runner` get the same **synthetic race ID**. For example, `20260522XLW5Q23W` identifies the Sonoda history row for 3歳C1二 on May 22, 2026. The ninth character is `X`. If the date is also missing, both IDs remain `None`. Only 16-digit JRA IDs work with `entry`, `result` and `odds`.
 

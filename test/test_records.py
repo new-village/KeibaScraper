@@ -273,6 +273,29 @@ class Records(unittest.TestCase):
             with self.subTest(selector=selector), self.assertRaisesRegex(ks.ParseError, f"horse.*{HID}"):
                 ks.load("horse", HID)
 
+    def test_unraced_horse_with_no_data_table(self, request):
+        request.return_value = fixture("horse")
+        profile, _ = ks.load("horse", HID)
+        doc = BeautifulSoup(request.return_value, "html.parser")
+        table = doc.select_one("#race_unit .race_detail table")
+        table.thead.decompose()
+        notice = """<tbody><tr><td><div class="caution no_data">
+            <p><strong>該当するデータがありません。</strong></p>
+        </div></td></tr></tbody>"""
+        table.tbody.replace_with(BeautifulSoup(notice, "html.parser").tbody)
+        html = str(doc)
+        request.return_value = html
+        self.assertEqual(ks.load("horse", HID), (profile, []))
+
+        for invalid in (
+            html.replace("no_data", "unknown"),
+            html.replace("該当するデータがありません。", "読み込みに失敗しました。"),
+            html.replace("</tbody>", "<tr><td>東京優駿</td></tr></tbody>"),
+        ):
+            request.return_value = invalid
+            with self.assertRaisesRegex(ks.ParseError, "history columns"):
+                ks.load("horse", HID)
+
     def test_missing_history(self, request):
         request.return_value = fixture("horse").replace('id="race_unit"', 'id="other"')
         with self.assertRaises(ks.ParseError):
