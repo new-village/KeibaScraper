@@ -25,7 +25,9 @@ race_id = "2025060105021211"
 race, runners = ks.load("result", race_id)
 print(race["race_date"], race["race_name"])
 for row in runners:
-    print(row["horse_id"], row["horse_name"], row["rank"])
+    print(row["horse_id"], row["horse_name"], row["rank"], row["blinkers"])
+for note in race["incidents"] or []:
+    print(note)
 ```
 
 Monthly and daily queries use the race numbers on JRA's selection pages. A monthly query makes one additional request per listed meeting day at each track. It skips races removed from the list and preserves the original numbers of later races. If a meeting moves to another date, get new IDs for that date. A direct result request raises `DataNotFoundError` when JRA explicitly reports no information for that race.
@@ -48,6 +50,16 @@ The JRA Grade 1 entry lists a horse’s pre-race best as `pre_rating`. The `rati
 
 `entry` and `result` both return `(Race, list[Runner])`. Every field is present. Unpublished values such as body weight are `None`. Call `load("entry", race_id)` again for the latest display. Past entries can expire. Match runners by non-null race and horse IDs, since order and popularity can change.
 
+These fields come from the same pages and require no extra requests.
+
+| Field | Value |
+|---|---|
+| `Runner.blinkers` | `True` if JRA shows the blinkers marker for this start, `False` if the marker is absent, or `None` if the display cell is missing. |
+| `Runner.training_center` | The affiliation shown next to the trainer on the entry, such as `美浦` (Miho) or `栗東` (Ritto). Returns `None` when omitted, as on most results. |
+| `Race.incidents` | Japanese notes under 競走中の出来事等 on the result page, one string per item in display order. Returns `None` on entries and when no notes are published. |
+
+All three fields are `None` in starts returned by `load("horse", horse_id)`. Save the entry if you need the trainer’s affiliation later.
+
 ```python
 from datetime import datetime, timedelta, timezone
 
@@ -65,7 +77,7 @@ with ks.Client() as client:
             except ks.DataNotFoundError:
                 continue
             for row in runners:
-                print(race_id, row["horse_id"], row["weight"])
+                print(race_id, row["horse_id"], row["weight"], row["training_center"], row["blinkers"])
 ```
 
 ## Pedigree and starts

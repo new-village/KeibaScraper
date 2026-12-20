@@ -64,6 +64,7 @@ class Race(TypedDict):
     corner_order: list[CornerOrder] | None
     payouts: list[Payout] | None
     refunds: list[Refund] | None
+    incidents: list[str] | None  # 結果の「競走中の出来事等」を掲載順に収録
 
 
 class Runner(TypedDict):
@@ -78,6 +79,8 @@ class Runner(TypedDict):
     jockey_name: str | None
     trainer_id: str | None
     trainer_name: str | None
+    training_center: str | None  # 調教師名に併記された所属（美浦・栗東など）
+    blinkers: bool | None  # 今回のブリンカー着用表示。表示欄がない場合はNone
     burden: float | None  # 負担重量（kg）
     weight: int | None  # 今回の馬体重（kg）
     weight_diff: int | None

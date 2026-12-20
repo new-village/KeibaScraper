@@ -7,6 +7,10 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 - `entry` and `result` return `RaceData = tuple[Race, list[Runner]]`.
   `pre_rating` is the pre-race rating on a Grade 1 entry. `rating` measures
   performance in that race and appears in results and horse history when published.
+  `Runner.blinkers` records the marker in the current race (absent marker: `False`,
+  missing display cell: `None`). `Runner.training_center` is the affiliation printed
+  next to the trainer. `Race.incidents` lists the Japanese result notes in display
+  order, or `None` when unpublished. All three fields are `None` in horse history.
 - `horse` returns `HorseData = tuple[Horse, list[tuple[Race, Runner]]]`.
   A start without a JRA result link uses the same [synthetic race ID](#synthetic-race-ids)
   for both records. Both IDs are `None` if the date is also missing.
@@ -121,6 +125,7 @@ five inputs can change an ID. Keep the original history pairs when matching is a
 | `corner_order` | `list[CornerOrder] \| None` |
 | `payouts` | `list[Payout] \| None` |
 | `refunds` | `list[Refund] \| None` |
+| `incidents` | `list[str] \| None` |
 
 ## Runner
 
@@ -137,6 +142,8 @@ five inputs can change an ID. Keep the original history pairs when matching is a
 | `jockey_name` | `str \| None` |
 | `trainer_id` | `str \| None` |
 | `trainer_name` | `str \| None` |
+| `training_center` | `str \| None` |
+| `blinkers` | `bool \| None` |
 | `burden` | `float \| None` |
 | `weight` | `int \| None` |
 | `weight_diff` | `int \| None` |

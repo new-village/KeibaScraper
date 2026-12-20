@@ -25,7 +25,9 @@ race_id = "2025060105021211"
 race, runners = ks.load("result", race_id)
 print(race["race_date"], race["race_name"])
 for row in runners:
-    print(row["horse_id"], row["horse_name"], row["rank"])
+    print(row["horse_id"], row["horse_name"], row["rank"], row["blinkers"])
+for note in race["incidents"] or []:
+    print(note)
 ```
 
 月指定・日付指定ともに、JRAのレース選択画面に掲載されたレース番号を使います。月指定では競馬場・開催日ごとに1回ずつ追加で通信します。取りやめで一覧から外れたレースは除き、後続のレース番号はそのまま返します。延期で開催日が変わったら、新しい日付でIDを取得し直してください。結果を直接指定し、JRAが該当する情報がないと明示した場合は `DataNotFoundError` になります。
@@ -48,6 +50,16 @@ GⅠの出馬表の `pre_rating` はレース前の最高評価です。結果�
 
 `entry` と `result` は共に `(Race, list[Runner])` を返します。すべてのキーがあり、馬体重など未発表の値は `None` です。最新情報は同じIDで `load("entry", race_id)` を再実行してください。過去の出馬表は掲載が終了する場合があります。表示順や人気は変わるため、欠損のないレースIDと馬IDを使って照合してください。
 
+以下の項目は同じページから取得でき、追加の通信は発生しません。
+
+| 項目 | 値 |
+|---|---|
+| `Runner.blinkers` | 今回の出走にブリンカー着用の印があれば `True`、印がなければ `False`、表示欄自体がなければ `None` です。 |
+| `Runner.training_center` | 出馬表の調教師名に併記された所属（`美浦`、`栗東` など）です。レース結果など、所属の記載がない場合は `None` です。 |
+| `Race.incidents` | レース結果の「競走中の出来事等」の原文を、掲載順に1件ずつ文字列のリストで返します。出馬表や記載がない結果では `None` です。 |
+
+`load("horse", horse_id)` の出走履歴では、3項目とも `None` です。後から調教師の所属を参照したい場合は出馬表を保存してください。
+
 ```python
 from datetime import datetime, timedelta, timezone
 
@@ -65,7 +77,7 @@ with ks.Client() as client:
             except ks.DataNotFoundError:
                 continue
             for row in runners:
-                print(race_id, row["horse_id"], row["weight"])
+                print(race_id, row["horse_id"], row["weight"], row["training_center"], row["blinkers"])
 ```
 
 ## 血統と出走履歴

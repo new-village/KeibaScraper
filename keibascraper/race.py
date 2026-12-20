@@ -94,6 +94,11 @@ def _horse(row: Tag, rid: str, entry: bool, last_3f: bool) -> Runner:
             status = notice[0]
     result = runner(rid, weight=weight, place=status, elapsed=text(row, "td.time"), jockey=jockey)
     result["trainer_id"], result["trainer_name"] = person(trainer)
+    result["training_center"] = text(trainer, ".division").strip("()（） ") or None
+    # JRA places the marker next to the number on entries and the name on results.
+    equipment = row.select_one("td.num") if entry else cell
+    if equipment is not None:
+        result["blinkers"] = equipment.select_one(".blinker") is not None
     sex_age = re.match(r"([^\d/]+)(\d+)", text(row, "td.jockey .age" if entry else "td.age"))
     frame = row.select_one("td.waku img")
     result["horse_id"] = horse_id(name)
@@ -176,6 +181,11 @@ def _finish(doc: Tag, race: Race) -> None:
         for tr in doc.select(".result_corner_place tr")
         if text(tr, "td")
     ] or None
+    for panel in doc.select(".race_info_area .panel"):
+        if text(panel, "h3") == "競走中の出来事等":
+            race["incidents"] = [
+                note for item in panel.select("li .txt") if (note := text(item))
+            ] or None
     area = doc.select_one(".refund_area")
     if not area and (doc.select_one(".refund_unit") or doc.find(["h2", "h3"], string="払戻金")):
         raise ParseError("Missing payout section (.refund_area)")

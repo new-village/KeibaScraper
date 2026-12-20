@@ -36,6 +36,10 @@ class Records(unittest.TestCase):
             self.assertEqual(row["sex"], "牝")
             self.assertEqual(row["age"], 2)
         self.assertIsNone(entry["payouts"])
+        self.assertIsNone(entry["incidents"])
+        self.assertIsNone(result["incidents"])
+        self.assertEqual(before[0]["training_center"], "栗東")
+        self.assertIsNone(after[0]["training_center"])
         self.assertEqual(result["refunds"], [])
         self.assertEqual(len(result["payouts"]), 12)
         self.assertEqual(result["corner_order"][0]["corner"], 3)
@@ -51,6 +55,54 @@ class Records(unittest.TestCase):
         self.assertEqual(after[0]["corner_positions"][0], {"corner": 3, "position": 3})
         self.assertEqual(after[1]["status"], "中止")
         self.assertIsNone(after[1]["rank"])
+
+    def test_blinkers_and_training_center(self, request):
+        entry = (
+            fixture("entry")
+            .replace(
+                '<td class="num">1</td>',
+                '<td class="num">1<span class="horse_icon blinker"><img alt="ブリンカー着用"/></span></td>',
+            )
+            .replace("(栗東)", "（美浦）", 1)
+        )
+        # A marker in a previous start must not mark the current entry.
+        entry = entry.replace(
+            '<td class="horse">', '<td class="past"><span class="blinker"></span></td><td class="horse">'
+        )
+        result = fixture("result").replace(
+            "バンブトンウーノ</a>",
+            'バンブトンウーノ</a><div class="icon blinker"><img alt="ブリンカー着用"/></div>',
+        )
+        request.side_effect = [entry, result]
+        _, before = ks.load("entry", RID)
+        _, after = ks.load("result", RID)
+        self.assertIs(before[0]["blinkers"], True)
+        self.assertIs(before[1]["blinkers"], False)
+        self.assertIs(after[0]["blinkers"], False)
+        self.assertIs(after[1]["blinkers"], True)
+        self.assertEqual(before[0]["training_center"], "美浦")
+        self.assertEqual(before[0]["trainer_name"], "石橋 守")
+        self.assertEqual(before[0]["horse_number"], 1)
+        self.assertEqual(after[1]["horse_name"], "バンブトンウーノ")
+        self.assertEqual(request.call_count, 2)
+
+    def test_result_incidents(self, request):
+        request.return_value = (
+            fixture("result")
+            + """
+        <div class="race_info_area">
+          <div class="panel"><h3>その他</h3><ul><li><span class="txt">別の注記</span></li></ul></div>
+          <div class="panel narrow">
+            <h3 class="sub_header">競走中の出来事等</h3>
+            <div class="content"><ul class="dot_list">
+              <li><span class="dot">・</span><span class="txt">直線で斜行。（被害馬：３番）</span></li>
+              <li><span class="dot">・</span><span class="txt">競走中止。</span></li>
+            </ul></div>
+          </div>
+        </div>"""
+        )
+        race, _ = ks.load("result", RID)
+        self.assertEqual(race["incidents"], ["直線で斜行。（被害馬：３番）", "競走中止。"])
 
     def test_ratings_have_different_sources(self, request):
         entry = fixture("entry").replace(
@@ -78,6 +130,7 @@ class Records(unittest.TestCase):
         _, rows = ks.load("entry", RID)
         for key in ("weight", "weight_diff", "horse_id", "horse_number", "bracket", "rank"):
             self.assertIsNone(rows[0][key])
+        self.assertIsNone(rows[0]["blinkers"])
         self.assertEqual(rows[0]["horse_name"], "メイショウアンブル")
 
     def test_status_and_weights(self, request):
@@ -118,7 +171,10 @@ class Records(unittest.TestCase):
         self.assertEqual(horse.keys(), ks.Horse.__required_keys__)
         self.assertEqual(horse["owner"], "(有)サンデーレーシング")
         self.assertEqual(horse["breeder"], "ノーザンファーム")
-        for _, row in history:
+        for race, row in history:
+            self.assertIsNone(race["incidents"])
+            self.assertIsNone(row["blinkers"])
+            self.assertIsNone(row["training_center"])
             self.assertEqual(row.keys(), ks.Runner.__required_keys__)
             self.assertTrue({"owner", "breeder", "opponent_name"}.isdisjoint(row))
         self.assertEqual(horse["sire_id"], "2012102013")
