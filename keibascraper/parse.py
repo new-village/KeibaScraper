@@ -1,7 +1,9 @@
 """Shared conversion of JRA race, runner and horse fields."""
 
 import re
+from collections import Counter
 from datetime import date, datetime, time
+from itertools import combinations, permutations
 from typing import cast
 
 from bs4 import Tag
@@ -51,6 +53,17 @@ def person(node: Tag | None) -> tuple[str | None, str | None]:
     match = re.search(r"(?:kmk|cmk)\d(\d{5})/", str(link.get("onclick"))) if link else None
     name = text(link) if link else "".join(node.find_all(string=True, recursive=False)).strip()
     return match[1] if match else None, name or None
+
+
+def expected_selections(kind: BetType, horses: list[int], frames: Counter[int]) -> set[tuple[int, ...]]:
+    if kind in ("win", "place"):
+        return {(n,) for n in horses}
+    if kind == "bracket":
+        return set(combinations(sorted(frames), 2)) | {(n, n) for n in frames if frames[n] > 1}
+    size = 3 if kind in ("trio", "trifecta") else 2
+    if kind in ("exacta", "trifecta"):
+        return set(permutations(horses, size))
+    return set(combinations(sorted(horses), size))
 
 
 def selection(kind: BetType, numbers: tuple[int, ...]) -> tuple[int, ...]:

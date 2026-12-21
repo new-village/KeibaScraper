@@ -35,6 +35,14 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
   Use the race ID, market and `numbers` for payout matching. Bracket bets use
   frame numbers. Exacta and trifecta preserve finish order. All others use
   ascending numbers. A single selection is a one-element tuple.
+- `votes` returns `VotesData` with `race_id` and the same eight market lists.
+  Use the same selection keys as odds. Unavailable markets are empty lists.
+  `votes` counts 100-yen units and `amount_yen` includes any refunded amount.
+  A dash means both fields are `None`. Parenthesized counts have `refunded=True`.
+  `total_votes` excludes refunds and repeats on every row of that market.
+  `vote_share` is the fraction of that total, or `None` for refunds and missing counts.
+  `popularity` ranks positive valid counts (1, 2, 2, 4), otherwise `None`.
+  `is_winner` marks each winning selection. These are post-race data.
 - Only place and wide use `odds_min` and `odds_max`.
 - `Odds.source_time` is a JST sorting value. Advance odds use `time(0, 0)`,
   which counts toward the snapshot mode. Live odds use the JRA update time

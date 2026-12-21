@@ -14,21 +14,21 @@ from typing import Literal, TypeVar, overload
 
 import requests
 
-from . import jra
+from . import jra, votes
 from .cache import DEFAULT_TTL, ResponseCache
 from .errors import DataNotFoundError, FetchError, ParseError
 from .horse import parse_horse
 from .jra import Number, cname, number, race_key
 from .odds import parse_odds, tokens
 from .race import parse_race
-from .records import HorseData, OddsData, RaceData
+from .records import HorseData, OddsData, RaceData, VotesData
 
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 _T = TypeVar("_T")
 _Body = TypeVar("_Body")
 _Client = TypeVar("_Client", bound="Client")
-Kind = Literal["entry", "result", "horse", "odds"]
-LoadData = RaceData | HorseData | OddsData
+Kind = Literal["entry", "result", "horse", "odds", "votes"]
+LoadData = RaceData | HorseData | OddsData | VotesData
 
 
 def _seconds(value: float, name: str) -> float:
@@ -84,6 +84,9 @@ class Client:
                     raise ValueError(f"Unknown cache type: {kind}")
                 ttl[kind] = _seconds(seconds, kind)
 
+        self._report: dict[str, VotesData] = {}
+        self._report_ttl = ttl["votes"]
+        self._report_until = 0.0
         self._resources = ExitStack()
         self._cache = ResponseCache(cache_dir, ttl) if cache_dir is not None else None
         if self._cache is not None:
@@ -106,6 +109,7 @@ class Client:
 
     def close(self) -> None:
         """Release all connections. Safe to call repeatedly."""
+        self._report.clear()
         self._closed = True
         self._resources.close()
 
@@ -116,6 +120,12 @@ class Client:
             raise ValueError(f"Unknown cache type: {data_type}")
         if data_type is None and entity_id is not None:
             raise ValueError("entity_id requires a data_type")
+        if data_type is None or data_type == "votes":
+            if entity_id is not None:
+                race_key(entity_id)
+                entity_id = entity_id[:-2]
+            if entity_id is None or any(rid.startswith(entity_id) for rid in self._report):
+                self._report.clear()
         return self._cache.clear(data_type, entity_id) if self._cache else 0
 
     def _reserve(self) -> None:
@@ -137,15 +147,21 @@ class Client:
 
     def _request(self, screen: str, token: str, lane: str = "") -> str:
         url = f"https://jra.jp/JRADB/access{screen.upper()}.html"
+        return self._send(url, token, lane).decode("cp932", errors="replace")
+
+    def _send(self, url: str, token: str | None = None, lane: str = "") -> bytes:
         session = self._session(lane)
         attempt = 0
         while True:
             if not lane or attempt:
                 self._reserve()
             try:
-                response = session.post(url, data={"cname": token}, timeout=self.timeout)
+                if token is None:
+                    response = session.get(url, timeout=self.timeout)
+                else:
+                    response = session.post(url, data={"cname": token}, timeout=self.timeout)
                 response.raise_for_status()
-                return response.content.decode("cp932", errors="replace")
+                return response.content
             except requests.RequestException as exc:
                 transient = (exc.response is not None and exc.response.status_code in _RETRY_STATUS) or (
                     isinstance(exc, (requests.Timeout, requests.ConnectionError))
@@ -160,6 +176,38 @@ class Client:
                         f"Failed to load {url} ({token}) after {attempt + 1} attempts"
                     ) from exc
                 attempt += 1
+
+    def _votes(self, rid: str, refresh: bool) -> VotesData:
+        def fetch() -> bytes:
+            try:
+                index = self._send(f"{votes.BASE}{rid[:4]}.html").decode("cp932", errors="replace")
+                return self._send(votes.report_url(index, rid))
+            except FetchError as exc:
+                cause = exc.__cause__
+                if (
+                    isinstance(cause, requests.HTTPError)
+                    and cause.response is not None
+                    and cause.response.status_code == 404
+                ):
+                    raise DataNotFoundError("votes", rid, "Ticket report unavailable") from exc
+                raise
+
+        prefix = rid[:-2]
+        report = self._report
+        if (
+            refresh
+            or time.monotonic() >= self._report_until
+            or not any(k.startswith(prefix) for k in report)
+        ):
+            report = self._read(
+                "votes", prefix, fetch, lambda body: votes.parse_report(body, prefix), refresh
+            )
+            if self._report_ttl:
+                self._report = report
+                self._report_until = time.monotonic() + self._report_ttl
+        if rid not in report:
+            raise DataNotFoundError("votes", rid, "Race absent from ticket report")
+        return votes.snapshot(report[rid])
 
     def _odds(self, key: str) -> dict[str, str]:
         batch = tokens(key)
@@ -230,9 +278,13 @@ class Client:
     def load(
         self, data_type: Literal["odds"], entity_id: str, *, force_refresh: bool = False
     ) -> OddsData: ...
+    @overload
+    def load(
+        self, data_type: Literal["votes"], entity_id: str, *, force_refresh: bool = False
+    ) -> VotesData: ...
 
     def load(self, data_type: Kind, entity_id: str, *, force_refresh: bool = False) -> LoadData:
-        """Fetch one JRA race, a complete odds snapshot, or a horse with its starts."""
+        """Fetch one JRA race, a complete odds or ticket report, or a horse with its starts."""
         self._ensure_open()
         if data_type == "horse":
             if not isinstance(entity_id, str) or not re.fullmatch("[0-9]{10}", entity_id):
@@ -245,6 +297,8 @@ class Client:
                 force_refresh,
             )
         key = race_key(entity_id)
+        if data_type == "votes":
+            return self._votes(entity_id, force_refresh)
         if data_type == "odds":
             return self._read(
                 data_type,
@@ -287,6 +341,8 @@ def load(data_type: Literal["entry", "result"], entity_id: str) -> RaceData: ...
 def load(data_type: Literal["horse"], entity_id: str) -> HorseData: ...
 @overload
 def load(data_type: Literal["odds"], entity_id: str) -> OddsData: ...
+@overload
+def load(data_type: Literal["votes"], entity_id: str) -> VotesData: ...
 
 
 def load(data_type: Kind, entity_id: str) -> LoadData:

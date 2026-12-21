@@ -86,7 +86,7 @@ with ks.Client() as client:
 
 Pass a 10-digit `horse_id` from a runner when available. If JRA shows no starts for a horse before its debut, `load("horse", horse_id)` returns the profile and pedigree with an empty history list (`[]`). Keep each history pair together. JRA's published history can have fewer fields than the full result. Current profile fields never fill gaps in past starts.
 
-When a start has no JRA result link, as often happens for local and overseas races, both `Race` and `Runner` get the same **synthetic race ID**. For example, `20260522XLW5Q23W` identifies the Sonoda history row for 3歳C1二 on May 22, 2026. The ninth character is `X`. If the date is also missing, both IDs remain `None`. Only 16-digit JRA IDs work with `entry`, `result` and `odds`.
+When a start has no JRA result link, as often happens for local and overseas races, both `Race` and `Runner` get the same **synthetic race ID**. For example, `20260522XLW5Q23W` identifies the Sonoda history row for 3歳C1二 on May 22, 2026. The ninth character is `X`. If the date is also missing, both IDs remain `None`. Only 16-digit JRA IDs work with `entry`, `result`, `odds` and `votes`.
 
 The ID depends on the date, venue, race name, surface and distance. Different horses with the same five values get the same ID. Separate races can share those values, especially when JRA abbreviates names. Check for ambiguity before merging records. See the [ID format](./Schema.md#synthetic-race-ids).
 
@@ -148,6 +148,37 @@ for payout in race["payouts"] or []:
     print(market, payout["numbers"], match, payout["payout_yen"])
 ```
 
+## Final ticket counts
+
+`ks.load("votes", race_id)` reads the [JRA ticket report](https://www.jra.go.jp/datafile/seiseki/report/) using the bundled dependency `pypdf`. JRA publishes the PDF the day after racing and normally keeps it online for 60 days. Use these final counts for historical analysis. They have no `source_time` and are unavailable before the race.
+
+`VotesData` contains `race_id` and the same eight market lists as `OddsData`. An unavailable market such as bracket bets in a small field returns `[]`. Join each [Vote](./Schema.md#vote) to odds or payouts by `race_id`, market and `numbers`.
+
+- `votes` counts 100-yen units. `amount_yen` is that count times 100. Parenthesized counts are refunds (`refunded=True`). A dash gives `None` for both fields and `refunded=False`.
+- `total_votes` repeats the market total excluding refunds. `vote_share` is the selection's fraction of that total (0–1). Refunds and dashes have no share. Zero votes have a share of `0.0`.
+- `popularity` ranks positive, non-refunded counts in descending order with ties (1, 2, 2, 4). Other rows have `None`. `is_winner` marks each winning selection, including ties.
+
+This example prints the win counts for last Sunday's winners. A single `Client` reuses the most recently parsed PDF for one track and date. Sorting IDs groups races by report. A missing report raises `DataNotFoundError`. Invalid selections or inconsistent totals raise `ParseError`.
+
+```python
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import keibascraper as ks
+
+today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+sunday = today - timedelta(days=today.weekday() + 1)
+with ks.Client() as client:
+    for race_id in sorted(client.race_list(sunday.year, sunday.month, sunday.day)):
+        try:
+            data = client.load("votes", race_id)
+        except ks.DataNotFoundError:
+            continue
+        for row in data["win"]:
+            if row["is_winner"]:
+                print(race_id, row["numbers"], row["votes"], row["vote_share"])
+```
+
 ## Requests and errors
 
 ### Request spacing and retries
@@ -158,7 +189,7 @@ The default timeout is 20 seconds (`timeout=20`). The client retries up to twice
 
 ### Reusing cached pages
 
-Caching is off by default. Set `cache_dir` to reuse data across runs. In the example below, the second call parses the cached result page without contacting JRA.
+Disk caching is off by default. Set `cache_dir` to reuse data across runs. In the example below, the second call parses the cached result page without contacting JRA.
 
 ```python
 import keibascraper as ks
@@ -169,9 +200,10 @@ with ks.Client(cache_dir=".cache") as client:
     cached_race, cached_runners = client.load("result", race_id)
 ```
 
-SQLite stores the latest successfully parsed HTML and its save time for each data type and ID. The current parser runs again on each cache hit. A refresh replaces the previous copy. Pages that fail to parse are never saved.
+SQLite stores the latest successfully parsed HTML or PDF and its save time for each data type and ID. The current parser runs again on each cache hit. A refresh replaces the previous copy. Pages that fail to parse are never saved.
 
-- Results and horse pages are reusable for 30 days. Race ID lists for completed days and months are reusable for one day.
+- Results, horse pages and ticket reports are reusable for 30 days. Race ID lists for completed days and months are reusable for one day.
+- To clear a whole ticket report, use `client.clear_cache("votes", race_id)` with any race from that report. Set `cache_ttl={"votes": 0}` to disable both in-memory and disk reuse for tickets.
 - Entries always bypass the cache. To cache odds for 60 seconds, pass `cache_ttl={"odds": 60}` alongside `cache_dir`.
 - Pass `force_refresh=True` to a client method to fetch fresh data. Use `client.clear_cache()` to delete all cached records.
 

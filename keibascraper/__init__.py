@@ -22,6 +22,8 @@ from .records import (
     RaceData,
     Refund,
     Runner,
+    Vote,
+    VotesData,
 )
 
 __all__ = [
@@ -44,6 +46,8 @@ __all__ = [
     "RaceData",
     "Refund",
     "Runner",
+    "Vote",
+    "VotesData",
     "load",
     "race_list",
 ]

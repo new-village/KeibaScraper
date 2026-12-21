@@ -1,4 +1,4 @@
-"""Opt-in storage of successful HTTP response text, never Python objects."""
+"""Opt-in storage of successful HTTP responses, never Python objects."""
 
 import json
 import sqlite3
@@ -22,6 +22,7 @@ DEFAULT_TTL: dict[str, float] = {
     "horse": 30 * DAY,
     "cal": DAY,
     "odds": 0,
+    "votes": 30 * DAY,
 }
 
 
@@ -94,7 +95,9 @@ class ResponseCache:
         result = parse(body)
         # Serialize a complete, validated snapshot only at the storage boundary.
         payload = {"listed_ids": body} if kind == "cal" and len(entity) == 6 else body
-        stored = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+        stored = (
+            payload if isinstance(payload, (str, bytes)) else json.dumps(payload, ensure_ascii=False)
+        )
         try:
             with self.db:
                 self.db.execute(

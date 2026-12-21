@@ -13,6 +13,7 @@ def public_api() -> None:
     assert_type(ks.load("entry", rid), ks.RaceData)
     assert_type(ks.load("result", rid), ks.RaceData)
     assert_type(ks.load("odds", rid), ks.OddsData)
+    assert_type(ks.load("votes", rid), ks.VotesData)
     assert_type(ks.load("horse", "2022105102"), ks.HorseData)
     with ks.Client() as client:
         assert_type(client.race_list(2025, 6), list[str])
@@ -30,7 +31,12 @@ def public_api() -> None:
         odds = client.load("odds", rid, force_refresh=True)
         assert_type(odds["race_id"], str)
         assert_type(odds["source_time"], time | None)
+        votes = client.load("votes", rid, force_refresh=True)
+        assert_type(votes, ks.VotesData)
+        assert_type(votes["win"][0]["amount_yen"], int | None)
+        assert_type(votes["place"][0]["vote_share"], float | None)
         for payout in result["payouts"] or []:
+            assert_type(votes[payout["bet_type"]][0], ks.Vote)
             row = odds[payout["bet_type"]][0]
             assert_type(row, ks.Odds)
             assert_type(row["numbers"], tuple[int, ...])

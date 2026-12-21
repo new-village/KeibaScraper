@@ -3,7 +3,6 @@
 import re
 from collections import Counter
 from datetime import time
-from itertools import combinations, permutations
 from typing import get_args
 
 from bs4 import Tag
@@ -11,7 +10,7 @@ from bs4 import Tag
 from . import jra
 from .errors import ParseError
 from .jra import cname, header, page, required, text
-from .parse import clock, selection
+from .parse import clock, expected_selections, selection
 from .records import BetType, Odds, OddsData
 
 _MARKETS: tuple[BetType, ...] = get_args(BetType)
@@ -76,15 +75,6 @@ def _matrix(table: Tag, kind: BetType, rid: str, stamp: time | None) -> list[Odd
             if value:  # JRA leaves impossible combinations blank.
                 rows.append(_row(rid, kind, (*prefix, int(text(cells[0]))), value, stamp))
     return rows
-
-
-def _expected(kind: BetType, horses: list[int], frames: Counter[int]) -> set[tuple[int, ...]]:
-    if kind == "bracket":
-        return set(combinations(sorted(frames), 2)) | {(n, n) for n in frames if frames[n] > 1}
-    size = 3 if kind in ("trio", "trifecta") else 2
-    if kind in ("exacta", "trifecta"):
-        return set(permutations(horses, size))
-    return set(combinations(sorted(horses), size))
 
 
 def _source_time(line: str, race_date: str, fetched_date: str) -> time | None:
@@ -178,7 +168,7 @@ def parse_odds(pages: dict[str, str], rid: str) -> OddsData:
         for table in tables:
             if css in table.get_attribute_list("class"):
                 rows.extend(_matrix(table, kind, rid, stamp))
-        expected = _expected(kind, horses, frames)
+        expected = expected_selections(kind, horses, frames)
         if not rows or len(rows) != len(expected) or {r["numbers"] for r in rows} != expected:
             raise ParseError(f"Missing or inconsistent {kind} odds for {rid}")
 

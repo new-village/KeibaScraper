@@ -86,7 +86,7 @@ with ks.Client() as client:
 
 出走馬の `horse_id` が取得できた場合に、その10桁のIDを指定します。デビュー前の馬でJRAが出走履歴なしと表示している場合も、`load("horse", horse_id)` で血統を含むプロフィールを取得でき、履歴は空リスト（`[]`）になります。各走の組を維持してください。JRAの履歴表では結果画面より掲載項目が少ない場合があります。現在のプロフィールで過去走の欠損を補うことはありません。
 
-地方・海外のレースなど、JRAの結果リンクがない履歴では、`Race` と `Runner` に同じ**疑似レースID**が入ります。例えば2026年5月22日の園田「3歳C1二」は `20260522XLW5Q23W` です。9文字目の `X` で判別できます。開催日も欠けている場合は両方とも `None` です。`entry`・`result`・`odds` に指定できるのは数字16桁のJRAレースIDだけです。
+地方・海外のレースなど、JRAの結果リンクがない履歴では、`Race` と `Runner` に同じ**疑似レースID**が入ります。例えば2026年5月22日の園田「3歳C1二」は `20260522XLW5Q23W` です。9文字目の `X` で判別できます。開催日も欠けている場合は両方とも `None` です。`entry`・`result`・`odds`・`votes` に指定できるのは数字16桁のJRAレースIDだけです。
 
 開催日・競馬場・レース名・コース種別・距離の5項目が同じなら、馬が違っても同じIDになります。JRAがレース名を省略した場合など、別のレースで5項目が一致することもあるため、データを結合する際は注意してください。詳しくは[IDの生成規則](./Schema.md#synthetic-race-ids)をご覧ください。
 
@@ -148,6 +148,37 @@ for payout in race["payouts"] or []:
     print(market, payout["numbers"], match, payout["payout_yen"])
 ```
 
+## 確定後の発売票数
+
+`ks.load("votes", race_id)` で[JRAの発売票数PDF](https://www.jra.go.jp/datafile/seiseki/report/)を取得します。解析に使う `pypdf` は自動でインストールされます。JRAは開催翌日にPDFを掲載し、通常60日間公開します。過去の分析に使える確定値で、`source_time` はありません。レース前には取得できません。
+
+`VotesData` は `race_id` と、`OddsData` と同じ8券種のリストを持ちます。少頭数のレースの枠連など、発売されない券種は `[]` です。各買い目の [Vote](./Schema.md#vote) は `race_id`・券種・`numbers` でオッズや払戻金と結合できます。
+
+- `votes` は100円単位の票数、`amount_yen` はその100倍の金額です。括弧付きの票数は返還分（`refunded=True`）です。横線の行は票数・金額ともに `None` で、`refunded=False` です。
+- `total_votes` は返還分を除いた券種別の総票数で、各行に同じ値が入ります。`vote_share` はその総票数に占める買い目の割合（0〜1）です。返還・横線の行は `None`、0票の行は `0.0` です。
+- `popularity` は返還を除く1票以上の買い目を票数順に並べた人気順位です。同票は同順位（1、2、2、4位）で、対象外の行は `None` です。`is_winner` は同着を含むすべての的中買い目で `True` になります。
+
+次の例は、前週の日曜日に勝った馬の単勝票数を表示します。同じ `Client` は直近の1場・1日分の解析結果を再利用するため、レースID順に取得すると効率的です。PDFが未掲載・掲載終了の場合は `DataNotFoundError`、買い目の欠落や合計票数の不一致がある場合は `ParseError` になります。
+
+```python
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import keibascraper as ks
+
+today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+sunday = today - timedelta(days=today.weekday() + 1)
+with ks.Client() as client:
+    for race_id in sorted(client.race_list(sunday.year, sunday.month, sunday.day)):
+        try:
+            data = client.load("votes", race_id)
+        except ks.DataNotFoundError:
+            continue
+        for row in data["win"]:
+            if row["is_winner"]:
+                print(race_id, row["numbers"], row["votes"], row["vote_share"])
+```
+
 ## 通信と例外
 
 ### 通信間隔と再試行
@@ -158,7 +189,7 @@ for payout in race["payouts"] or []:
 
 ### キャッシュの再利用
 
-キャッシュは既定で無効です。`cache_dir` を指定すると、次回の実行時にもデータを再利用できます。下の例では、2回目の呼び出しで保存済みの結果ページを再解析するため、JRAへの通信は発生しません。
+ディスクキャッシュは既定で無効です。`cache_dir` を指定すると、次回の実行時にもデータを再利用できます。下の例では、2回目の呼び出しで保存済みの結果ページを再解析するため、JRAへの通信は発生しません。
 
 ```python
 import keibascraper as ks
@@ -169,9 +200,10 @@ with ks.Client(cache_dir=".cache") as client:
     cached_race, cached_runners = client.load("result", race_id)
 ```
 
-解析に成功したHTMLと保存日時を、データ種別とIDごとにSQLiteに記録します。読み出すたびに現在のパーサーで再解析します。更新時は前の内容を上書きし、解析に失敗したページは保存しません。
+解析に成功したHTMLまたはPDFと保存日時を、データ種別とIDごとにSQLiteに記録します。読み出すたびに現在のパーサーで再解析します。更新時は前の内容を上書きし、解析に失敗したページは保存しません。
 
-- レース結果と競走馬のページは30日間、終了した日・月のレースID一覧は1日間再利用できます。
+- レース結果・競走馬のページと発売票数PDFは30日間、終了した日・月のレースID一覧は1日間再利用できます。
+- `client.clear_cache("votes", race_id)` で、そのレースを含む1場・1日分の発売票数をまとめて削除できます。`cache_ttl={"votes": 0}` で発売票数のメモリ・ディスク両方の再利用を無効にできます。
 - 出馬表は常に取り直します。オッズを60秒間保存するには、`cache_dir` と併せて `cache_ttl={"odds": 60}` を指定します。
 - クライアントのメソッドに `force_refresh=True` を指定すると再取得します。`client.clear_cache()` でキャッシュをすべて削除できます。
 

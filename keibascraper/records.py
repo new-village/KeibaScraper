@@ -122,6 +122,30 @@ class OddsData(TypedDict):
     trifecta: list[Odds]
 
 
+class Vote(TypedDict):
+    race_id: str
+    numbers: tuple[int, ...]  # Odds と同じ買い目
+    votes: int | None  # 100円単位。横線はNone、0票とは区別する
+    amount_yen: int | None  # 返還行は返還額
+    total_votes: int  # 同一券種の有効総票数（返還分を除く）
+    vote_share: float | None  # 有効票に対する割合（0〜1）
+    popularity: int | None  # 票数の降順、同票は同順位
+    is_winner: bool
+    refunded: bool  # 返還票数の記載あり
+
+
+class VotesData(TypedDict):
+    race_id: str
+    win: list[Vote]
+    place: list[Vote]
+    bracket: list[Vote]
+    quinella: list[Vote]
+    wide: list[Vote]
+    exacta: list[Vote]
+    trio: list[Vote]
+    trifecta: list[Vote]
+
+
 class Horse(TypedDict):
     horse_id: str
     horse_name: str
