@@ -16,6 +16,11 @@ python -m coverage run --source=keibascraper --branch -m unittest
 python -m coverage report --fail-under=90
 ```
 
+PAT browser tests use a synthetic `.invalid` origin with networking disabled.
+Install Chromium or Google Chrome on `PATH` to run them with Playwright. Without
+both dependencies, the browser tests are skipped. Never use actual credentials,
+cookies, live PAT traffic or captured account screens in tests.
+
 Run `python -m ruff format .` to fix formatting. Keep all examples identical in
 both guides and use `./` for local links. The build pins those links to the
 release tag on PyPI. After editing public records, run

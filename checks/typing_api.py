@@ -1,6 +1,6 @@
 """Static smoke test, run with mypy on Python 3.13."""
 
-from datetime import time
+from datetime import datetime, time
 from typing import assert_type
 
 import keibascraper as ks
@@ -46,3 +46,38 @@ def public_api() -> None:
         assert_type(horse["owner"], str | None)
         assert_type(horse["breeder"], str | None)
         assert_type(history, list[tuple[ks.Race, ks.Runner]])
+
+
+def pat_api(
+    subscriber_id: str,
+    pin: str,
+    pars_number: str,
+    inet_id: str,
+    race_id: str,
+    deadline: datetime | None = None,
+) -> None:
+    with ks.PatClient(
+        subscriber_id=subscriber_id, pin=pin, pars_number=pars_number, inet_id=inet_id
+    ) as pat:
+        assert_type(pat, ks.PatClient)
+        assert_type(pat.balance(), int)
+        receipts = pat.history()
+        assert_type(receipts, list[ks.PatReceipt])
+        assert_type(receipts[0]["received_at"], time)
+        deposit = pat.deposit(1000)
+        assert_type(deposit, ks.PatDeposit)
+        assert_type(deposit["receipt_id"], str | None)
+        assert_type(deposit["deposit_number"], int)
+        bet = ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100)
+        preview = ks.PatOrder(race_id, [bet])
+        assert_type(preview.bets, list[ks.PatBet])
+        assert_type(preview.total_amount_yen, int)
+        assert_type(preview.race_id, str)
+        if deadline is not None:
+            order = pat.purchase(preview, confirm_before=deadline)
+        else:
+            order = pat.purchase(race_id, [bet])
+        assert_type(order, ks.PatPurchase)
+        assert_type(order["receipt_number"], str | None)
+        assert_type(order["bets"], list[ks.PatBet])
+        assert_type(order["total_amount_yen"], int)

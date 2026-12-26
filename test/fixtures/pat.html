@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Synthetic controls for offline tests. Login field values are never read. -->
+<input name="saveCookie" type="checkbox" checked>
+<input name="inetid"><a href="#" title="ログイン">Login</a>
+<input name="i"><input name="p" type="password"><input name="r">
+<a href="#" title="ネット投票メニューへ">Next</a>
+<table><tr><td>購入限度額</td><td>12,300円</td></tr></table>
+<button ui-sref="bet.basic">通常投票</button>
+<button class="btn-reference" onclick="historyList.hidden = false">照会</button>
+<bet-refer>
+  <div class="bet-refer-list" id="historyList" hidden>
+    <input id="refer-today" type="radio" checked>
+    <table>
+      <tr><td>受付番号数</td><td>1件</td></tr>
+      <tr><td class="receipt"><a>0003</a></td><td class="type">通常</td><td><time>09:48</time></td></tr>
+    </table>
+    <button onclick="historyList.hidden = true">閉じる</button>
+  </div>
+</bet-refer>
+
+<button class="place-name">阪神（日）</button>
+<div class="race-no"><button class="text">1</button></div>
+<select id="select-course-race-course"><option>阪神（日）</option></select>
+<select id="select-course-race-race"><option>1R</option></select>
+<select id="bet-basic-type" onchange="combo = []"><option>単勝</option><option>馬単</option><option>枠連</option></select>
+<select id="bet-basic-method"><option>通常</option></select>
+<label for="no3" onclick="combo.push(3)">3</label>
+<label for="horse1_no6" onclick="combo.push(6)">6</label>
+<label for="horse2_no3" onclick="combo.push(3)">3</label>
+<button onclick="this.classList.toggle('on-small')">ゾロ目</button>
+<label for="frameNo4" onclick="combo.push(4, 4)">4</label>
+<input id="units" aria-labelledby="select-list-amount-unit">
+<button onclick="addBet()">セット</button>
+<button class="btn-vote-list" onclick="review()">入力終了</button>
+
+<bet-list-cart hidden>
+  <table></table>
+  <input ng-model="vm.cAmountTotal">
+  <button onclick="ask()">購入する</button>
+  <button onclick="cart.hidden = true">閉じる</button>
+</bet-list-cart>
+<div role="dialog" hidden id="promptBox">
+  <p class="dialog-body-contents">投票内容と金額を送信してもよろしいですか？投票成立後は取消・変更は出来ません。</p>
+  <button class="btn-ok" onclick="accept()">OK</button>
+  <button class="btn-cancel" onclick="promptBox.hidden = true">Cancel</button>
+</div>
+<bet-list-result hidden>
+  <p>お客様の投票を受け付けました。</p>
+  <p class="heading-line"></p>
+  <table></table>
+  <button onclick="result.hidden = true">続けて投票する</button>
+</bet-list-result>
+
+<a ui-sref="logout" href="#" onclick="signOut.hidden = false">Logout</a>
+<div role="dialog" hidden id="signOut">
+  ログアウトしますか？
+  <button class="btn-ok" onclick="recordEvent('logout'); this.parentElement.innerText = 'ご利用ありがとうございました。'">OK</button>
+</div>
+<script>
+  const cart = document.querySelector('bet-list-cart');
+  const result = document.querySelector('bet-list-result');
+  const orders = [];
+  let combo = [];
+  function addBet() {
+    const kind = document.querySelector('#bet-basic-type').value;
+    orders.push([kind, combo.join(kind === '馬単' ? '→' : '-'), Number(units.value)]);
+    document.querySelector('.btn-vote-list').innerHTML = '入力終了<span class="badge">' + orders.length + '</span>';
+    combo = [];
+  }
+  function render(panel) {
+    let html = '';
+    let total = 0;
+    for (const [kind, selection, amount] of orders) {
+      const ends = panel === cart ? '締切時刻：09:58' : '';
+      const cost = panel === cart ? '<input value="' + amount + '">00円' : amount * 100 + '円';
+      total += amount * 100;
+      html += '<tr><td class="situation"></td><td class="vote-content">阪神（日）1R' + kind + ends +
+              '</td><td>' + selection + '</td><td class="amount">' + cost + '</td></tr>';
+    }
+    panel.querySelector('table').innerHTML = html + '<tr><td class="total"><span class="number">' +
+                                            total + '</span>円</td></tr>';
+    panel.hidden = false;
+  }
+  function review() { render(cart); }
+  function ask() {
+    recordEvent('review');
+    promptBox.hidden = false;
+  }
+  function accept() {
+    recordEvent('submit');
+    cart.hidden = promptBox.hidden = true;
+    render(result);
+    result.querySelector('.heading-line').innerText = '受付番号：0004 受付時刻：09:50 受付組数：' + orders.length;
+  }
+</script>
+
+<button onclick="window.open('/deposit')">入出金メニュー・ペイジー</button>
+<button onclick="recordEvent('refresh')">更新</button>

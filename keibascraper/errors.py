@@ -24,3 +24,7 @@ class DataNotFoundError(KeibaScraperError):
 
 class CacheError(KeibaScraperError):
     """The opt-in cache could not be opened, read or updated."""
+
+
+class PatError(KeibaScraperError):
+    """The PAT session failed or a transaction stopped before confirmation."""

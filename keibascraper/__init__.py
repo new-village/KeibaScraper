@@ -1,5 +1,6 @@
 """KeibaScraper v4 for JRA."""
 
+from ._pat_order import PatOrder
 from .client import Client, load, race_list
 from .errors import (
     CacheError,
@@ -7,7 +8,9 @@ from .errors import (
     FetchError,
     KeibaScraperError,
     ParseError,
+    PatError,
 )
+from .pat import PatClient
 from .records import (
     BetType,
     CornerOrder,
@@ -16,6 +19,10 @@ from .records import (
     HorseData,
     Odds,
     OddsData,
+    PatBet,
+    PatDeposit,
+    PatPurchase,
+    PatReceipt,
     Payout,
     Prize,
     Race,
@@ -40,6 +47,13 @@ __all__ = [
     "Odds",
     "OddsData",
     "ParseError",
+    "PatBet",
+    "PatClient",
+    "PatDeposit",
+    "PatError",
+    "PatOrder",
+    "PatPurchase",
+    "PatReceipt",
     "Payout",
     "Prize",
     "Race",

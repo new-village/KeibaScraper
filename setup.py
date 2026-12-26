@@ -2,7 +2,7 @@ from pathlib import Path
 
 from setuptools import setup
 
-VERSION = "4.2.0"
+VERSION = "4.3.0"
 REPO = "https://github.com/new-village/KeibaScraper"
 README = Path("README.md").read_text(encoding="utf-8")
 
@@ -16,6 +16,7 @@ setup(
     long_description_content_type="text/markdown",
     python_requires=">=3.10",
     install_requires=["requests>=2.28", "beautifulsoup4>=4.13", "pypdf>=7.4.2,<8"],
+    extras_require={"pat": ["playwright>=1.50,<2"]},
     packages=["keibascraper"],
     package_data={"keibascraper": ["py.typed"]},
 )

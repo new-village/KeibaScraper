@@ -179,6 +179,77 @@ with ks.Client() as client:
                 print(race_id, row["numbers"], row["votes"], row["vote_share"])
 ```
 
+## Optional 即PAT client
+
+### 1. Review an order offline
+
+`PatOrder` checks the race ID format and selections and calculates the total. It works with the base installation. This historical example totals 300 yen and makes no network requests or purchases.
+
+```python
+import keibascraper as ks
+
+bets = [
+    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
+]
+order = ks.PatOrder("2025060105021211", bets)
+print(order.race_id, order.bets, order.total_amount_yen)
+```
+
+All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve finish order. Other selections are sorted. Each order covers 1–255 distinct bets on one race. Each stake is 100–999,900 yen in multiples of 100, up to 1,000,000 yen in total. `order.bets` returns a copy. Create a new order to make changes.
+
+### 2. Read the purchase limit and today's receipts
+
+```bash
+python -m pip install "keibascraper[pat]>=4.3,<5"
+python -m playwright install chromium
+```
+
+Supply the four values as ASCII strings to preserve leading zeros. The subscriber ID is eight digits starting with 5 or 6, excluding 55. The PIN and P-ARS number each contain four digits. The INET-ID is eight alphanumeric characters excluding I and O. The environment variable names below are examples chosen by the caller.
+
+```python
+import os
+
+import keibascraper as ks
+
+credentials = {
+    "subscriber_id": os.environ["PAT_SUBSCRIBER_ID"],
+    "pin": os.environ["PAT_PIN"],
+    "pars_number": os.environ["PAT_PARS_NUMBER"],
+    "inet_id": os.environ["PAT_INET_ID"],
+}
+with ks.PatClient(**credentials) as pat:
+    limit_yen = pat.balance()
+    receipts = pat.history()
+```
+
+Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Jupyter uses the same synchronous API. `balance()` returns the purchase limit in yen. `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
+
+### 3. Submit a reviewed order
+
+**`purchase()` places a real order without another prompt. Accepted purchases cannot be cancelled or changed.** This example only defines a function. Call it only after deciding to purchase, with an order for a race today or tomorrow in Japan.
+
+```python
+def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
+    with ks.PatClient(**credentials) as pat:
+        return pat.purchase(order)
+```
+
+- In notebooks, create and submit the order in separate cells. A used `PatOrder` cannot be reused, even in another session. **Recreating the order creates a new purchase opportunity.** Each call to `pat.purchase(race_id, bets)` also creates and submits a fresh order.
+- Pass an optional timezone-aware `confirm_before` to check the deadline before and after loading the public entry and just before confirmation. The client limits the final click timeout. It cannot guarantee when JRA receives the order.
+- The client checks the 16-digit ID against the public entry and verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login failures and pre-confirmation mismatches raise `PatError`. A mismatch stops confirmation.
+- The result's `status` is `accepted` for a verified receipt number and details, `rejected` for explicit rejection of the entire order, or `unknown` for an uncertain outcome. **An `unknown` purchase may have succeeded. Check the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.** A partial cart or unverified acceptance blocks further purchases and deposits in the session.
+
+### Registered-bank deposits
+
+**`pat.deposit(1000)` requests a real 1,000 yen transfer.** The client supports no automatic deposits, Pay-easy deposits or withdrawals. Use multiples of 100 yen, up to 5,000 yen per session. Under [JRA's fee rules](https://www.jra.go.jp/faq/pop04/1_37.html), the screen must identify the first or second deposit of the day. Overnight deposits count toward the next betting day. An `accepted` instruction may still be processing at the bank. For `unknown`, check the transfer history (入出金履歴照会) without resubmitting.
+
+### Terms and authentication
+
+This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps.
+
+The client keeps credentials and cookies out of persistent storage and separate from the public `Client`. It retains the PIN in memory for deposits during the session. Authentication and confirmation are never retried automatically. A `re-entry` message calls for checking the credential source and field mapping privately. Repeated PIN errors can [suspend access](https://www.jra.go.jp/faq/pop04/1_4.html). Disable debug output and keep credentials and traffic private. See [design and verification](./docs/architecture.md).
+
 ## Requests and errors
 
 ### Request spacing and retries

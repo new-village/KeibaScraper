@@ -2,3 +2,4 @@ coverage>=7.6,<8
 mypy
 types-requests
 ruff==0.17.7
+playwright>=1.50,<2

@@ -56,6 +56,26 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 - `corner_order` preserves the whole field's notation. `corner_positions`
   lists the individual runner's positions. Both follow source order.
 
+## 即PAT
+
+- `PatClient.balance()` returns the displayed purchase limit in yen.
+- `history()` returns `list[PatReceipt]` for the current PAT betting day.
+  The category is the displayed label. Receipt numbers are strings, including leading zeros.
+- `deposit(amount_yen)` requests a real transfer from the registered bank.
+  `PatDeposit.deposit_number` is the ordinal shown by PAT for the betting day.
+  `accepted` means PAT acknowledged the instruction and issued a `receipt_id`,
+  preserved as a string. Bank processing can still be pending. For `unknown`,
+  `receipt_id` is `None`. Check the official transfer history and do not retry.
+- `PatOrder(race_id, bets)` checks the ID format and selections offline. Inspect
+  `order.race_id`, `order.bets` (a copy of the normalized list of `PatBet`) and
+  `order.total_amount_yen`. Selection rules match odds. Stakes are in yen.
+- `purchase(order)` submits a single-use order. `purchase(race_id, bets)` creates
+  a new order on each call. Both accept a timezone-aware `confirm_before` keyword.
+- `PatPurchase` contains the normalized request and its total in yen. Only
+  `accepted` includes a verified receipt number. `rejected` means PAT explicitly
+  refused the entire order. An `unknown` order may have been accepted.
+  Check the official history before taking further action. Never retry automatically.
+
 ## Synthetic race IDs
 
 The format is `YYYYMMDD` + `X` + seven uppercase Base32 characters.
