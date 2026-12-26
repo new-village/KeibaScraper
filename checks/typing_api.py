@@ -46,3 +46,20 @@ def public_api() -> None:
         assert_type(horse["owner"], str | None)
         assert_type(horse["breeder"], str | None)
         assert_type(history, list[tuple[ks.Race, ks.Runner]])
+
+
+def pat_api(subscriber_id: str, pin: str, pars_number: str, inet_id: str, race_id: str) -> None:
+    with ks.PatClient(
+        subscriber_id=subscriber_id, pin=pin, pars_number=pars_number, inet_id=inet_id
+    ) as pat:
+        assert_type(pat, ks.PatClient)
+        assert_type(pat.balance(), int)
+        receipts = pat.history()
+        assert_type(receipts, list[ks.PatReceipt])
+        assert_type(receipts[0]["received_at"], time)
+        bet = ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100)
+        order = pat.purchase(race_id, [bet])
+        assert_type(order, ks.PatPurchase)
+        assert_type(order["receipt_number"], str | None)
+        assert_type(order["bets"], list[ks.PatBet])
+        assert_type(order["total_amount_yen"], int)

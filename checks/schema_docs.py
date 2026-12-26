@@ -56,6 +56,18 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 - `corner_order` preserves the whole field's notation. `corner_positions`
   lists the individual runner's positions. Both follow source order.
 
+## 即PAT
+
+- `PatClient.balance()` returns the displayed purchase limit in yen.
+- `history()` returns `list[PatReceipt]` for the current PAT betting day.
+  The category is the displayed label. Receipt numbers are strings, including leading zeros.
+- `purchase(race_id, bets)` takes a list of `PatBet` for one JRA race. Selections
+  follow the same rules as odds. The amount is the stake per selection, in yen.
+- `PatPurchase` contains the normalized request and its total in yen. Only
+  `accepted` includes a verified receipt number. `rejected` means PAT explicitly
+  refused the entire order. An `unknown` order may have been accepted.
+  Check the official history before taking further action. Never retry automatically.
+
 ## Synthetic race IDs
 
 The format is `YYYYMMDD` + `X` + seven uppercase Base32 characters.

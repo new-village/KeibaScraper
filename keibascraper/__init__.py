@@ -7,7 +7,9 @@ from .errors import (
     FetchError,
     KeibaScraperError,
     ParseError,
+    PatError,
 )
+from .pat import PatClient
 from .records import (
     BetType,
     CornerOrder,
@@ -16,6 +18,9 @@ from .records import (
     HorseData,
     Odds,
     OddsData,
+    PatBet,
+    PatPurchase,
+    PatReceipt,
     Payout,
     Prize,
     Race,
@@ -40,6 +45,11 @@ __all__ = [
     "Odds",
     "OddsData",
     "ParseError",
+    "PatBet",
+    "PatClient",
+    "PatError",
+    "PatPurchase",
+    "PatReceipt",
     "Payout",
     "Prize",
     "Race",

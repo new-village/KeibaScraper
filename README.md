@@ -179,6 +179,55 @@ with ks.Client() as client:
                 print(race_id, row["numbers"], row["votes"], row["vote_share"])
 ```
 
+## Optional 即PAT client
+
+**`purchase()` places a real order. Accepted purchases cannot be cancelled or changed.** The example only defines functions and selections. Calling `submit_order` submits the order without another interactive prompt.
+
+This client supports regular JRA desktop betting for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used offline screens based on the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). Live accounts are unverified.
+
+```bash
+python -m pip install "keibascraper[pat]>=4.3,<5"
+python -m playwright install chromium
+```
+
+```python
+import keibascraper as ks
+
+
+def account_summary(credentials: dict[str, str]) -> tuple[int, list[ks.PatReceipt]]:
+    with ks.PatClient(**credentials) as pat:
+        return pat.balance(), pat.history()
+
+
+def submit_order(credentials: dict[str, str], race_id: str, bets: list[ks.PatBet]) -> ks.PatPurchase:
+    with ks.PatClient(**credentials) as pat:
+        return pat.purchase(race_id, bets)
+
+
+bets = [
+    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
+]
+```
+
+Supply `credentials` from your own secret store. Pass all four values as ASCII strings to preserve leading zeros.
+
+| Key | Value |
+|---|---|
+| `subscriber_id` | Eight digits starting with 5 or 6, excluding 55 (即PAT only) |
+| `pin` | Four digits |
+| `pars_number` | Four-digit P-ARS number |
+| `inet_id` | Eight alphanumeric characters excluding I and O |
+
+Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client cannot deposit or withdraw money.
+
+- `balance()` returns the displayed purchase limit in whole yen.
+- `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
+- `purchase(race_id, bets)` takes 1–255 distinct bets on one JRA race today or tomorrow in Japan. All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve order. Other selections are sorted. Each stake is 100–999,900 yen in multiples of 100. The order limit is 1,000,000 yen.
+- The client checks the 16-digit ID against the public entry, then verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login or pre-confirmation verification failures raise `PatError`. A mismatch stops confirmation.
+
+`PatPurchase` includes the requested bets and total. `accepted` means the receipt and its details were verified. `rejected` means PAT explicitly refused the whole order. Otherwise the result is `unknown`. Only an accepted order has a `receipt_number`. The client never retries authentication or confirmation. A failed cart or missing acceptance blocks further purchases in that session. **An `unknown` purchase may have succeeded. Do not resubmit. Check the official betting history as [JRA advises](https://www.jra.go.jp/faq/pop04/1_5.html).** Separate sessions cannot detect duplicate submissions.
+
 ## Requests and errors
 
 ### Request spacing and retries

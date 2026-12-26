@@ -179,6 +179,55 @@ with ks.Client() as client:
                 print(race_id, row["numbers"], row["votes"], row["vote_share"])
 ```
 
+## 即PAT（任意）
+
+**`purchase()` は実際の購入を確定します。成立後の取消・変更はできません。** 以下の例は関数と買い目を定義するだけです。`submit_order` を呼ぶと、追加の対話なしで送信まで進みます。
+
+JRAのPC版通常投票に対応します。20歳以上の加入者本人による利用に限ります。[即PAT約定](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf)と[禁止・注意事項](https://www.jra.go.jp/dento/soku/instructions/kinshi.html)を確認してください。代理投票、商業目的の利用、取得情報の第三者への提供は禁止されています。JRAは連携アプリでの投票を保証していません。[操作ガイド](https://www.jra.go.jp/dento/soku/instructions/guide.html)と[公式体験版](https://jra.jp/IPAT_TAIKEN/index.html)に基づき、オフラインで検証しました。実口座での動作は未確認です。
+
+```bash
+python -m pip install "keibascraper[pat]>=4.3,<5"
+python -m playwright install chromium
+```
+
+```python
+import keibascraper as ks
+
+
+def account_summary(credentials: dict[str, str]) -> tuple[int, list[ks.PatReceipt]]:
+    with ks.PatClient(**credentials) as pat:
+        return pat.balance(), pat.history()
+
+
+def submit_order(credentials: dict[str, str], race_id: str, bets: list[ks.PatBet]) -> ks.PatPurchase:
+    with ks.PatClient(**credentials) as pat:
+        return pat.purchase(race_id, bets)
+
+
+bets = [
+    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
+]
+```
+
+`credentials` は呼び出し側で用意し、次の4項目をすべて半角の文字列で渡します。先頭のゼロも保持してください。
+
+| キー | 内容 |
+|---|---|
+| `subscriber_id` | 即PATの加入者番号（数字8桁、5または6で始まり、55始まりを除く） |
+| `pin` | 暗証番号（数字4桁） |
+| `pars_number` | P-ARS番号（数字4桁） |
+| `inet_id` | INET-ID（英数字8文字、I・Oを除く） |
+
+`with` に入ると専用のChromiumでログインし、終了時はログアウトを試みてセッションを破棄します。同じスレッドで1回だけ使ってください。認証情報とCookieを保存せず、公開情報の `Client` とも共有しません。ブラウザーのデバッグ出力は無効にしてください。認証情報の保管、購入判断、資金管理、履歴の保存は呼び出し側が担当します。入出金機能はありません。
+
+- `balance()` は画面上の購入限度額を円単位の整数で返します。
+- `history()` は当日分の受付一覧（照会内容・受付番号・受付時刻）を返します。買い目の詳細は公式画面で確認してください。
+- `purchase(race_id, bets)` は日本時間の当日か翌日のJRAの1レースを対象に、1〜255点を受け取ります。全8券種でオッズと同じ `bet_type` と `numbers` を使います。枠連は枠番、馬単・3連単は着順どおりで、それ以外は昇順に正規化します。重複は不可です。1点100〜999,900円の100円単位、1回の合計は100万円までです。
+- 公開出馬表で16桁のIDを照合し、PAT画面で競馬場・曜日・レース番号、券種、買い目、個別金額、合計を確認します。不正な引数は `ValueError`、ログイン失敗や確定前の照合不一致は `PatError` になります。照合できなければ確定しません。
+
+`PatPurchase` には依頼内容と合計が入ります。`accepted` は受付明細と受付番号を確認済み、`rejected` は全件不受理の明示、`unknown` は成否不明です。後者2つでは `receipt_number` は `None` です。認証・購入確定を自動再試行しません。入力途中の失敗や受付未確認の後は同じセッションでの追加購入を止めます。**`unknown` でも購入が成立している可能性があります。再送せず、[JRAの案内](https://www.jra.go.jp/faq/pop04/1_5.html)に従って公式の投票履歴を確認してください。** 別セッションとの重複は検出できません。
+
 ## 通信と例外
 
 ### 通信間隔と再試行

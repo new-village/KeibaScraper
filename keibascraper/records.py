@@ -168,3 +168,23 @@ class Horse(TypedDict):
 # 競走馬ページの1走は、そのレースと対象馬の出走行を対にして返す。
 # 疑似IDは異なるレースで一致することがあるため、元の組を維持する。
 HorseData = tuple[Horse, list[tuple[Race, Runner]]]
+
+
+class PatBet(TypedDict):
+    bet_type: BetType
+    numbers: tuple[int, ...]
+    amount_yen: int
+
+
+class PatPurchase(TypedDict):
+    race_id: str
+    bets: list[PatBet]
+    total_amount_yen: int
+    status: Literal["accepted", "rejected", "unknown"]
+    receipt_number: str | None
+
+
+class PatReceipt(TypedDict):
+    category: str
+    receipt_number: str
+    received_at: time
