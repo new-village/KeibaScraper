@@ -6,7 +6,7 @@ import os
 import re
 import unicodedata
 from contextlib import ExitStack, suppress
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from . import jra
@@ -392,11 +392,19 @@ class PatPage:
         _verify(panel, order, result=False)
         _require(page.url.startswith(_URL))
 
-    def confirm(self, order: PatPurchase) -> str | None:
+    def confirm(self, order: PatPurchase, *, confirm_before: datetime | None = None) -> str | None:
         page = self.page
-        page.locator(_DIALOG).filter(has_text="投票内容と金額を送信してもよろしいですか").locator(
-            'button.btn-ok:text-is("OK")'
-        ).click()
+        button = (
+            page.locator(_DIALOG)
+            .filter(has_text="投票内容と金額を送信してもよろしいですか")
+            .locator('button.btn-ok:text-is("OK")')
+        )
+        timeout = None
+        if confirm_before is not None:
+            remaining = int((confirm_before - datetime.now(timezone.utc)).total_seconds() * 1000)
+            _require(remaining > 0)  # Playwright treats zero as no timeout.
+            timeout = min(remaining, 10000)
+        button.click(timeout=timeout)
         result = page.locator(f"{_RESULT}:visible")
         accepted = result.get_by_text("お客様の投票を受け付けました。", exact=True)
         rejected = page.locator(_DIALOG).filter(has_text="投票内容はすべて受け付けられませんでした。")

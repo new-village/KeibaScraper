@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
-from datetime import datetime
+from datetime import datetime, timezone
 from threading import get_ident
 from typing import TypeVar, get_args
 
@@ -45,6 +45,18 @@ def _bets(bets: list[PatBet]) -> list[PatBet]:
     if sum(b["amount_yen"] for b in checked) > 1_000_000:
         raise ValueError("PAT total exceeds 1,000,000 yen per order")
     return checked
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _check_deadline(deadline: datetime | None) -> None:
+    if deadline is not None:
+        if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
+            raise ValueError("Expected an aware confirmation deadline")
+        if _now() >= deadline:
+            raise PatError("Confirmation deadline passed")
 
 
 def _check_entry(rid: str) -> None:
@@ -168,11 +180,14 @@ class PatClient:
             self._blocked = False
         return result
 
-    def purchase(self, race_id: str, bets: list[PatBet]) -> PatPurchase:
+    def purchase(
+        self, race_id: str, bets: list[PatBet], *, confirm_before: datetime | None = None
+    ) -> PatPurchase:
         """Submit once. Never resubmit an unknown result without checking PAT."""
         page = self._active()
         if self._blocked:
             raise PatError("Purchases disabled for this session. Check PAT history")
+        _check_deadline(confirm_before)
         jra.race_key(race_id)
         items = _bets(bets)
         total = sum(item["amount_yen"] for item in items)
@@ -185,9 +200,10 @@ class PatClient:
         _guard(
             "PAT order could not be verified. Purchase was not confirmed", lambda: page.prepare(order)
         )
+        _check_deadline(confirm_before)
         # Once confirmation starts any failure leaves the outcome unknown.
         with suppress(Exception):
-            receipt = page.confirm(order)
+            receipt = page.confirm(order, confirm_before=confirm_before)
             order["receipt_number"] = receipt
             order["status"] = "rejected" if receipt is None else "accepted"
             self._blocked = receipt is None
