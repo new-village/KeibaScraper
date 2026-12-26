@@ -1,13 +1,14 @@
 """No real credentials or PAT traffic. Only the fake screen can receive a submission."""
 
+import asyncio
 import pickle
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import keibascraper as ks
-from keibascraper import pat
 from keibascraper._pat_browser import _browser, _integer
 
 RID = "2025060105021211"
@@ -110,6 +111,73 @@ class PatTests(unittest.TestCase):
         self.ui.confirm.assert_called_once()
         self.ui.logout.assert_called_once()
 
+    def test_order_preview_is_local_and_isolated(self):
+        bets = [WIN.copy(), PAIR.copy()]
+        order = ks.PatOrder(RID, bets)
+        self.assertEqual(order.race_id, RID)
+        self.assertEqual(order.total_amount_yen, 300)
+        self.assertIn(RID, repr(order))
+        self.assertIn("total_amount_yen=300", repr(order))
+        self.assertEqual(order.bets[1]["numbers"], (3, 6))
+        bets[0]["amount_yen"] = 500
+        bets.clear()
+        order.bets[0]["amount_yen"] = 900
+        self.assertEqual(order.bets[0], WIN)
+        self.browser.assert_not_called()
+        self.entry.assert_not_called()
+        self.ui.confirm.return_value = "0004"
+        with client() as session:
+            with self.assertRaises(ValueError):
+                session.purchase(order, [PAIR])
+            result = session.purchase(order)
+            self.assertEqual(result["bets"], order.bets)
+            self.assertEqual(result["total_amount_yen"], 300)
+            with self.assertRaisesRegex(ks.PatError, "already been used"):
+                session.purchase(order)
+        with client() as another, self.assertRaisesRegex(ks.PatError, "already been used"):
+            another.purchase(order)
+        self.entry.assert_called_once_with("entry", RID)
+        self.ui.prepare.assert_called_once()
+        self.ui.confirm.assert_called_once()
+
+    def test_unknown_order_cannot_be_replayed_from_another_session(self):
+        order = ks.PatOrder(RID, [WIN])
+        self.ui.confirm.side_effect = TimeoutError("lost response")
+        with client() as session:
+            self.assertEqual(session.purchase(order)["status"], "unknown")
+            with self.assertRaises(ks.PatError):
+                session.deposit(100)
+        with client() as another, self.assertRaises(ks.PatError):
+            another.purchase(order)
+        self.ui.confirm.assert_called_once()
+        self.ui.deposit.assert_not_called()
+
+    def test_notebook_failure_closes_worker_and_redacts_details(self):
+        self.ui.login.side_effect = RuntimeError("private login details")
+        self.ui.login_error = "login failed"
+
+        async def run():
+            obj = client()
+            with self.assertRaisesRegex(ks.PatError, "^login failed$") as error, obj:
+                self.fail("Unexpected login")
+            self.assertIsNone(error.exception.__context__)
+            self.assertIsNone(obj._worker)
+            self.assertIsNone(obj._credentials)
+
+        asyncio.run(run())
+        self.ui.login.assert_called_once()
+        self.ui.logout.assert_not_called()
+
+    def test_calling_session_from_a_different_thread_fails(self):
+        with client() as session, ThreadPoolExecutor(max_workers=1) as pool:
+            with self.assertRaises(ks.PatError):
+                pool.submit(session.purchase, RID, [WIN]).result()
+            with self.assertRaises(ks.PatError):
+                pool.submit(session.close).result()
+        self.ui.logout.assert_called_once()
+        self.entry.assert_not_called()
+        self.ui.prepare.assert_not_called()
+
     def test_order_validation(self):
         bad = [
             [],
@@ -144,8 +212,52 @@ class PatTests(unittest.TestCase):
         self.ui.prepare.assert_not_called()
         self.ui.confirm.assert_not_called()
 
+    def test_confirmation_deadline(self):
+        now = datetime.now(timezone.utc)
+        deadline = now + timedelta(minutes=2)
+        with client() as session:
+            with self.assertRaises(ValueError):
+                session.purchase(RID, [WIN], confirm_before=now.replace(tzinfo=None))
+            with self.assertRaises(ks.PatError):
+                session.purchase(RID, [WIN], confirm_before=now)
+            self.entry.assert_not_called()
+            with (
+                patch("keibascraper.pat._now", side_effect=[now, now, deadline]),
+                self.assertRaises(ks.PatError),
+            ):
+                session.purchase(RID, [WIN], confirm_before=deadline)
+            self.ui.prepare.assert_called_once()
+            self.ui.confirm.assert_not_called()
+
+    def test_deadline_after_entry_stops_before_cart(self):
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(seconds=1)
+        with (
+            client() as session,
+            patch("keibascraper.pat._now", side_effect=[now, end]),
+            self.assertRaisesRegex(ks.PatError, "deadline"),
+        ):
+            session.purchase(ks.PatOrder(RID, [WIN]), confirm_before=end)
+        self.entry.assert_called_once()
+        self.ui.prepare.assert_not_called()
+        self.ui.confirm.assert_not_called()
+
+    def test_confirmation_wait_is_bounded_by_remaining_time(self):
+        now = datetime.now(timezone.utc)
+        self.ui.confirm.return_value = "0022"
+        with client() as session, patch("keibascraper.pat._now", return_value=now):
+            for seconds, timeout in [(0.25, 250), (60, 10_000)]:
+                end = (now + timedelta(seconds=seconds)).astimezone(timezone(timedelta(hours=9)))
+                session.purchase(race_id=RID, bets=[WIN], confirm_before=end)
+                self.assertEqual(self.ui.confirm.call_args.kwargs, {"timeout": timeout})
+            with self.assertRaises(ks.PatError):
+                session.purchase(RID, [WIN], confirm_before=now + timedelta(microseconds=1))
+        self.assertEqual(self.ui.confirm.call_count, 2)
+
     def test_order_limit(self):
-        self.assertEqual(len(pat._bets([WIN, PAIR | {"amount_yen": 999900}])), 2)
+        self.assertEqual(
+            ks.PatOrder(RID, [WIN, PAIR | {"amount_yen": 999900}]).total_amount_yen, 1_000_000
+        )
 
     def test_debug_logging_disabled(self):
         with (
@@ -166,7 +278,7 @@ class PatTests(unittest.TestCase):
         ):
             bet = ks.PatBet(bet_type=kind, numbers=nums, amount_yen=100)
             expected = nums if kind in ("exacta", "trifecta") else tuple(sorted(nums))
-            self.assertEqual(pat._bets([bet])[0]["numbers"], expected)
+            self.assertEqual(ks.PatOrder(RID, [bet]).bets[0]["numbers"], expected)
 
     def test_stop_after_ambiguous_order(self):
         self.ui.confirm.side_effect = TimeoutError("response lost")

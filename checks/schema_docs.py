@@ -66,8 +66,11 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
   `accepted` means PAT acknowledged the instruction and issued a `receipt_id`,
   preserved as a string. Bank processing can still be pending. For `unknown`,
   `receipt_id` is `None`. Check the official transfer history and do not retry.
-- `purchase(race_id, bets)` takes a list of `PatBet` for one JRA race. Selections
-  follow the same rules as odds. The amount is the stake per selection, in yen.
+- `PatOrder(race_id, bets)` checks the ID format and selections offline. Inspect
+  `order.race_id`, `order.bets` (a copy of the normalized list of `PatBet`) and
+  `order.total_amount_yen`. Selection rules match odds. Stakes are in yen.
+- `purchase(order)` submits a single-use order. `purchase(race_id, bets)` creates
+  a new order on each call. Both accept a timezone-aware `confirm_before` keyword.
 - `PatPurchase` contains the normalized request and its total in yen. Only
   `accepted` includes a verified receipt number. `rejected` means PAT explicitly
   refused the entire order. An `unknown` order may have been accepted.

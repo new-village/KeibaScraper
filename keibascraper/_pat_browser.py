@@ -454,11 +454,14 @@ class PatPage:
         _verify(panel, order, result=False)
         _require(page.url.startswith(_URL))
 
-    def confirm(self, order: PatPurchase) -> str | None:
+    def confirm(self, order: PatPurchase, *, timeout: int | None) -> str | None:
         page = self.page
-        page.locator(_DIALOG).filter(has_text="投票内容と金額を送信してもよろしいですか").locator(
-            'button.btn-ok:text-is("OK")'
-        ).click()
+        button = (
+            page.locator(_DIALOG)
+            .filter(has_text="投票内容と金額を送信してもよろしいですか")
+            .locator('button.btn-ok:text-is("OK")')
+        )
+        button.click(timeout=timeout)
         result = page.locator(f"{_RESULT}:visible")
         accepted = result.get_by_text("お客様の投票を受け付けました。", exact=True)
         rejected = page.locator(_DIALOG).filter(has_text="投票内容はすべて受け付けられませんでした。")
