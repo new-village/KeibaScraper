@@ -21,13 +21,27 @@ class BrowserTests(unittest.TestCase):
 
         self.events = []
         self.screen = fixture("pat")
+        self.routes = {}
         launch = BrowserType.launch
         original = ui._browser
 
         def offline(stack):
             page = original(stack)
             page.context.set_offline(True)
-            page.route("**/*", lambda r: r.fulfill(body=self.screen, content_type="text/html"))
+
+            def respond(route):
+                path = route.request.url.removeprefix("https://pat.invalid/")
+                if not path:
+                    body = self.screen
+                elif path in self.routes:
+                    self.events.append((route.request.method, route.request.resource_type, path))
+                    body = self.routes[path]
+                else:
+                    route.abort()
+                    return
+                route.fulfill(body=body, content_type="text/html; charset=utf-8")
+
+            page.route("**/*", respond)
             page.context.set_default_timeout(2000)
             page.context.route(
                 "https://pat.invalid/deposit",
@@ -48,13 +62,128 @@ class BrowserTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def _staged_login(self):
+        # Check the synthetic values at click time, independent of the client's
+        # own checks. Only empty forms are submitted, even on the offline origin.
+        self.screen = """<input name="saveCookie" type="checkbox" checked>
+            <input name="inetid"><form method="post" action="/member"></form>
+            <a title="ログイン" href="#" onclick="
+                const fields = document.getElementsByTagName('input');
+                if (fields.saveCookie.checked || fields.inetid.value !== 'X'.repeat(8)) return false;
+                document.forms[0].submit(); return false">Login</a>"""
+        self.routes["member"] = """
+            <input name="saveCookie" type="checkbox" checked>
+            <input name="i"><input name="p" type="password"><input name="r">
+            <form method="post" action="/menu"></form>
+            <a href="#" title="ネット投票メニューへ" onclick="
+                const fields = document.getElementsByTagName('input');
+                if (fields.saveCookie.checked || fields.i.value !== '5' + '0'.repeat(7) ||
+                    fields.p.value !== '0'.repeat(4) || fields.r.value !== '0' + '1'.repeat(3))
+                    return false;
+                fetch('/check', {method: 'POST'}).then(() => document.forms[0].submit());
+                return false;">Next</a>"""
+        self.routes["check"] = "ok"
+        self.routes["data"] = "ok"
+
+    def test_login_requires_menu_after_navigation(self):
+        # All responses are HTTP 200, including the page without a menu.
+        self._staged_login()
+        self.routes["menu"] = """<script>fetch('/data', {method:'POST'})</script>"""
+        with self.assertRaisesRegex(ks.PatError, "menu could not be verified"), client():
+            self.fail("HTTP status alone must not establish a session")
+        self.assertEqual(
+            self.events,
+            [
+                ("POST", "document", "member"),
+                ("POST", "fetch", "check"),
+                ("POST", "document", "menu"),
+                ("POST", "fetch", "data"),
+            ],
+        )
+        self.assertTrue(self.page.is_closed())
+
+    def test_login_without_navigation(self):
+        self._staged_login()
+        self.routes["member"] = self.routes["member"].replace("document.forms[0].submit()", "void 0")
+        with self.assertRaisesRegex(ks.PatError, "did not reach a new page"), client():
+            self.fail("Missing navigation")
+        self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
+
+    def test_login_after_async_menu_load(self):
+        self._staged_login()
+        self.routes["menu"] = """<script>
+            fetch('/data', {method:'POST'}).then(r => r.text()).then(s => document.body.innerHTML=s)
+            </script>"""
+        self.routes["data"] = fixture("pat")
+        with client() as pat:
+            self.assertEqual(pat.balance(), 12300)
+        self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
+        self.assertEqual(self.events.count(("POST", "fetch", "data")), 1)
+        self.assertEqual(self.events[-1], "logout")
+
+    def _member_message(self, area, action):
+        self._staged_login()
+        self.routes["member"] = (
+            self.routes["member"].replace(
+                "document.forms[0].submit()", "document.querySelector('section').hidden = false"
+            )
+            + f"""
+            <section id="{area}" hidden>
+              <input type="button" value=" Ｏ　Ｋ " onclick="JavaScript:{action}();return false;">
+            </section>
+            <script>
+              function ReqModernFrame() {{ document.forms[0].submit() }}
+              function SwitchPreviousPage() {{ recordEvent('retry') }}
+              function AgreeContract() {{ recordEvent('agree') }}
+            </script>"""
+        )
+        self.routes["menu"] = fixture("pat")
+
+    def test_login_maps_distinct_fields_before_inline_rejection(self):
+        self._member_message("switch_area", "SwitchPreviousPage")
+        self.routes["member"] += """<script>
+            document.querySelector('section').prepend('入力に誤りがあります。再度入力してください。');
+            </script>"""
+        with self.assertRaisesRegex(ks.PatError, "re-entry"), client():
+            self.fail("An inline rejection must end the session")
+        self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
+        self.assertTrue(self.page.is_closed())
+
+    def test_login_continues_only_to_menu(self):
+        self._member_message("switch_area", "ReqModernFrame")
+        with client() as pat:
+            self.assertEqual(pat.balance(), 12300)
+        self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
+        self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+
+    def test_login_never_retries_or_agrees(self):
+        for area, action, reason in [
+            ("switch_area", "SwitchPreviousPage", "message requiring review"),
+            ("contract_area", "AgreeContract", "agreement"),
+        ]:
+            self.events.clear()
+            self._member_message(area, action)
+            with self.subTest(action=action), self.assertRaisesRegex(ks.PatError, reason), client():
+                self.fail("Unexpected login")
+            self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
+
+    def test_login_checks_fields_after_focus_leaves(self):
+        self.screen = self.screen.replace('name="r"', """name="r" onchange="this.value=''" """).replace(
+            'title="ネット投票メニューへ"',
+            """title="ネット投票メニューへ" onclick="recordEvent('login')" """,
+        )
+        with self.assertRaisesRegex(ks.PatError, "member form"), client():
+            self.fail("A field was cleared by the form's change handler")
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.page.is_closed())
+
     def test_authentication_stops_on_rejection(self):
         self.screen = self.screen.replace(
             'title="ネット投票メニューへ"',
             """title="ネット投票メニューへ" onclick="recordEvent('login');
                 document.body.innerText='入力に誤りがあります。再度入力してください。'" """,
         )
-        with self.assertRaises(ks.PatError) as caught, client():
+        with self.assertRaisesRegex(ks.PatError, "re-entry") as caught, client():
             self.fail("Unexpected login")
         self.assertEqual(self.events, ["login"])
         self.assertIsNone(caught.exception.__context__)

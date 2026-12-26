@@ -91,7 +91,11 @@ class PatClient:
     def _login(self, page: PatPage) -> None:
         if self._credentials is None:
             raise PatError("Missing PAT credentials")
-        page.login(*self._credentials)
+        # Discard the underlying browser exception and its form arguments.
+        with suppress(Exception):
+            page.login(*self._credentials)
+            return
+        raise PatError(page.login_error)
 
     def __enter__(self: _PatClient) -> _PatClient:  # noqa: PYI019 (Python 3.10)
         if self._credentials is None:
@@ -102,10 +106,7 @@ class PatClient:
                 "Cannot start PAT browser. Disable debugging and install keibascraper[pat] and Chromium",
                 lambda: PatPage(self._stack),
             )
-            _guard(
-                "PAT login failed. Check the credentials and service availability",
-                lambda: self._login(page),
-            )
+            self._login(page)
             self._page = page
         except BaseException:
             self.close()

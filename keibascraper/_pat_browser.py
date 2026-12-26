@@ -175,7 +175,27 @@ def _deposit(form: Page, amount: int, previous: int, pin: str) -> PatDeposit:
     return result
 
 
+def _fill_login(page: Page, fields: dict[str, str]) -> None:
+    _require(page.url.startswith(_URL))
+    remember = page.locator('input[name="saveCookie"]')
+    remember.uncheck()
+    for name, value in fields.items():
+        field = page.locator(f'input[name="{name}"]')
+        _require(page.url.startswith(_URL))
+        if name == "p":
+            _require(field.get_attribute("type") == "password")
+        field.fill(value)
+        # A change handler can alter the value when the last field loses focus.
+        field.blur()
+    for name, value in fields.items():
+        _require(page.locator(f'input[name="{name}"]').input_value() == value)
+    _require(not remember.is_checked() and page.url.startswith(_URL))
+
+
 class PatPage:
+    # Only fixed stage descriptions can cross the login error boundary.
+    login_error = "PAT login failed at the INET-ID screen"
+
     def __init__(self, stack: ExitStack) -> None:
         self.page = _browser(stack)
         self._pin = ""
@@ -183,36 +203,62 @@ class PatPage:
     def login(self, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
         page = self.page
         page.goto(_URL)
-        for fields, title in (
-            ({"inetid": inet_id}, "ログイン"),
-            ({"i": subscriber_id, "p": pin, "r": pars_number}, "ネット投票メニューへ"),
-        ):
-            _require(page.url.startswith(_URL))
-            remember = page.locator('input[name="saveCookie"]')
-            remember.uncheck()
-            for name, value in fields.items():
-                field = page.locator(f'input[name="{name}"]')
-                if name == "p":
-                    _require(field.get_attribute("type") == "password")
-                field.fill(value)
-            for name, value in fields.items():
-                _require(page.locator(f'input[name="{name}"]').input_value() == value)
-            _require(not remember.is_checked() and page.url.startswith(_URL))
-            page.locator(f'a[title="{title}"]').click()
+        _fill_login(page, {"inetid": inet_id})
+        page.locator('a[title="ログイン"]').click()
+        self.login_error = "PAT member form could not be verified"
+        _fill_login(page, {"i": subscriber_id, "p": pin, "r": pars_number})
+
+        # A document load distinguishes a new page from an in-place validation
+        # response. Never collect request URLs, headers, cookies or form data.
+        def loaded(_page: Page) -> None:
+            self.login_error = "PAT page loaded but the betting menu could not be verified"
+
+        self.login_error = "PAT login did not reach a new page after the member form"
+        page.on("domcontentloaded", loaded)
+        try:
+            page.locator('a[title="ネット投票メニューへ"]').click()
+            self._wait_for_menu()
+        finally:
+            page.remove_listener("domcontentloaded", loaded)
+        # The registered-bank screen requires the PAT PIN again.
+        self._pin = pin
+
+    def _wait_for_menu(self) -> None:
+        page = self.page
         notice = 'button.btn-ok[ui-sref="home"]:visible'
         # The menu shell can render before the mandatory notice.
         ready = page.locator('td:visible:text-is("購入限度額") + td').filter(
             has_text=re.compile(r"[0-9]")
         )
         rejected = page.get_by_text(re.compile("再度.{0,12}入力")).and_(page.locator(":visible"))
-        ready.or_(page.locator(notice)).or_(rejected).first.wait_for()
-        _require(not rejected.count())
+        # On the live member page a background check can display an inline
+        # message or an agreement *before* navigation to the betting menu.
+        agreement = page.locator("#contract_area:visible")
+        message = page.locator("#switch_area:visible")
+        menu = ready.or_(page.locator(notice))
+        menu.or_(rejected).or_(agreement).or_(message).first.wait_for()
+        _require(page.url.startswith(_URL))
+        if agreement.count():
+            self.login_error = "PAT requires the member to review the agreement on the official site"
+            raise ValueError("PAT agreement required")
+        if rejected.count():
+            self.login_error = "PAT requested re-entry of login information. Do not retry automatically"
+            raise ValueError("PAT requested re-entry")
+        if message.count():
+            # Return, retry and continue all use the same OK label. Only click
+            # the control explicitly wired to continue to the betting menu.
+            self.login_error = "PAT displayed a message requiring review on the official site"
+            forward = message.locator(
+                'input[type="button"][onclick="JavaScript:ReqModernFrame();return false;" i]:visible'
+            )
+            _require(forward.count() == 1 and _compact(forward.input_value()) == "OK")
+            forward.click()
+            menu.first.wait_for()
         if page.locator(notice).count():
             page.locator(notice).click()
         ready.wait_for()
         page.locator(_HOME).wait_for()
-        # The registered-bank screen requires the PAT PIN again.
-        self._pin = pin
+        _require(page.url.startswith(_URL))
 
     def _menu(self) -> None:
         page = self.page

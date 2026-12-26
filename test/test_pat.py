@@ -17,7 +17,12 @@ PAIR = ks.PatBet(bet_type="quinella", numbers=(6, 3), amount_yen=200)
 
 def client(**overrides):
     # Synthetic values used only with the fake browser or an offline .invalid origin.
-    values = {"subscriber_id": "5" + "0" * 7, "pin": "0" * 4, "pars_number": "0" * 4, "inet_id": "X" * 8}
+    values = {
+        "subscriber_id": "5" + "0" * 7,
+        "pin": "0" * 4,
+        "pars_number": "0" + "1" * 3,
+        "inet_id": "X" * 8,
+    }
     return ks.PatClient(**(values | overrides))
 
 

@@ -221,6 +221,8 @@ Supply `credentials` from your own secret store. Pass all four values as ASCII s
 
 Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client keeps the PAT PIN in memory for deposit authorization during the session and releases its reference at logout.
 
+Login errors (`PatError`) distinguish an unverified form, a request to re-enter information, no observed navigation and an unverified menu after navigation. The client stops for agreements and messages requiring personal review. It never accepts terms or repeats authentication. HTTP 200 alone does not confirm login. When reporting a failure, share only the fixed error message. Keep cookies and request data private.
+
 - `balance()` returns the displayed purchase limit in whole yen.
 - `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
 - `purchase(race_id, bets)` takes 1–255 distinct bets on one JRA race today or tomorrow in Japan. All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve order. Other selections are sorted. Each stake is 100–999,900 yen in multiples of 100. The order limit is 1,000,000 yen.
