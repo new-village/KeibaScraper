@@ -1,5 +1,6 @@
 """KeibaScraper v4 for JRA."""
 
+from ._pat_order import PatOrder
 from .client import Client, load, race_list
 from .errors import (
     CacheError,
@@ -50,6 +51,7 @@ __all__ = [
     "PatClient",
     "PatDeposit",
     "PatError",
+    "PatOrder",
     "PatPurchase",
     "PatReceipt",
     "Payout",

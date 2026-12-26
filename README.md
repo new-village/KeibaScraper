@@ -181,73 +181,74 @@ with ks.Client() as client:
 
 ## Optional 即PAT client
 
-**`purchase()` places a real order. Accepted purchases cannot be cancelled or changed.** The example only defines functions and selections. Calling `submit_order` submits the order without another interactive prompt.
+### 1. Review an order offline
 
-This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). The demo excludes deposits, so transfer tests use a synthetic screen based on page 28 of the PC guide.
+`PatOrder` checks the race ID format and selections and calculates the total. It works with the base installation. This historical example totals 300 yen and makes no network requests or purchases.
 
-During development on macOS, we logged in to the live desktop site once manually in Chrome and once with `PatClient`. The client used a fresh Chromium session with saved login details disabled and verified the regular betting button and purchase limit. In a Linux cloud environment, PAT requested re-entry of the member details. The cause is still unknown. We did not submit any deposits or orders on the live site.
+```python
+import keibascraper as ks
+
+bets = [
+    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
+]
+order = ks.PatOrder("2025060105021211", bets)
+print(order.race_id, order.bets, order.total_amount_yen)
+```
+
+All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve finish order. Other selections are sorted. Each order covers 1–255 distinct bets on one race. Each stake is 100–999,900 yen in multiples of 100, up to 1,000,000 yen in total. `order.bets` returns a copy. Create a new order to make changes.
+
+### 2. Read the purchase limit and today's receipts
 
 ```bash
 python -m pip install "keibascraper[pat]>=4.3,<5"
 python -m playwright install chromium
 ```
 
+Supply the four values as ASCII strings to preserve leading zeros. The subscriber ID is eight digits starting with 5 or 6, excluding 55. The PIN and P-ARS number each contain four digits. The INET-ID is eight alphanumeric characters excluding I and O. The environment variable names below are examples chosen by the caller.
+
 ```python
+import os
+
 import keibascraper as ks
 
-
-def account_summary(credentials: dict[str, str]) -> tuple[int, list[ks.PatReceipt]]:
-    with ks.PatClient(**credentials) as pat:
-        return pat.balance(), pat.history()
-
-
-def submit_order(credentials: dict[str, str], race_id: str, bets: list[ks.PatBet]) -> ks.PatPurchase:
-    with ks.PatClient(**credentials) as pat:
-        return pat.purchase(race_id, bets)
-
-
-bets = [
-    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
-    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
-]
+credentials = {
+    "subscriber_id": os.environ["PAT_SUBSCRIBER_ID"],
+    "pin": os.environ["PAT_PIN"],
+    "pars_number": os.environ["PAT_PARS_NUMBER"],
+    "inet_id": os.environ["PAT_INET_ID"],
+}
+with ks.PatClient(**credentials) as pat:
+    limit_yen = pat.balance()
+    receipts = pat.history()
 ```
 
-Supply `credentials` from your own secret store. Pass all four values as ASCII strings to preserve leading zeros.
+Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Jupyter uses the same synchronous API. `balance()` returns the purchase limit in yen. `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
 
-| Key | Value |
-|---|---|
-| `subscriber_id` | Eight digits starting with 5 or 6, excluding 55 (即PAT only) |
-| `pin` | Four digits |
-| `pars_number` | Four-digit P-ARS number |
-| `inet_id` | Eight alphanumeric characters excluding I and O |
+### 3. Submit a reviewed order
 
-Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client keeps the PAT PIN in memory for deposit authorization during the session and releases its reference at logout.
+**`purchase()` places a real order without another prompt. Accepted purchases cannot be cancelled or changed.** This example only defines a function. Call it only after deciding to purchase, with an order for a race today or tomorrow in Japan.
 
-The client enables JavaScript and sets a 1280×900 viewport to meet [JRA’s recommended resolution](https://www.jra.go.jp/dento/dousa.html). If the browser reports that cookies are disabled, login stops before entering credentials. The client keeps the option to remember login details off. JRA does not list Chromium on Linux among its tested environments.
+```python
+def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
+    with ks.PatClient(**credentials) as pat:
+        return pat.purchase(order)
+```
 
-Login errors (`PatError`) distinguish unverified inputs, an unverified submit action, no observed navigation after the click and an unverified menu after navigation. A `re-entry` error identifies the stage and whether the request appeared in a `browser alert` or in `page text`.
-
-- `re-entry of member details` means the message names the subscriber ID, PIN and P-ARS number together. It does not identify the cause or a specific field. Stop and privately check the values and their mapping. Both `pin` and `pars_number` have four digits, so swapping them passes format validation.
-- `after a background POST response` indicates that a background POST received a response on the member screen. Even HTTP 200 can accompany a request to re-enter information.
-- If the site warns about repeated PIN errors, access may be temporarily suspended. Follow [JRA’s instructions](https://www.jra.go.jp/faq/pop04/1_4.html).
-
-The client stops on browser dialogs during login, agreements and messages requiring personal review. It never accepts terms or repeats authentication. It checks both the regular betting button and the purchase limit before returning a session. When reporting a failure, share only the fixed error message. Keep alert text, credentials, cookies and request data private.
-
-- `balance()` returns the displayed purchase limit in whole yen.
-- `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections. When we replayed the official demo, the list stayed the same after a simulated order, so we could not verify that new receipts appear in the history.
-- `purchase(race_id, bets)` takes 1–255 distinct bets on one JRA race today or tomorrow in Japan. All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve order. Other selections are sorted. Each stake is 100–999,900 yen in multiples of 100. The order limit is 1,000,000 yen.
-- Optional keyword `confirm_before` takes a timezone-aware datetime. The client checks the deadline before preparation and again before confirmation, and bounds the final click timeout. This cannot guarantee when JRA receives the order. Never retry an uncertain submission.
-- The client checks the 16-digit ID against the public entry, then verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login or pre-confirmation verification failures raise `PatError`. A mismatch stops confirmation.
-
-`PatPurchase` includes the requested bets and total. `accepted` means the receipt and its details were verified. `rejected` means PAT explicitly refused the whole order. Otherwise the result is `unknown`. Only an accepted order has a `receipt_number`. The client never retries authentication or confirmation. A failed cart or missing acceptance blocks further purchases in that session. **An `unknown` purchase may have succeeded. Do not resubmit. Check the official betting history as [JRA advises](https://www.jra.go.jp/faq/pop04/1_5.html).** Separate sessions cannot detect duplicate submissions.
+- In notebooks, create and submit the order in separate cells. A used `PatOrder` cannot be reused, even in another session. **Recreating the order creates a new purchase opportunity.** Each call to `pat.purchase(race_id, bets)` also creates and submits a fresh order.
+- Pass an optional timezone-aware `confirm_before` to check the deadline before and after loading the public entry and just before confirmation. The client limits the final click timeout. It cannot guarantee when JRA receives the order.
+- The client checks the 16-digit ID against the public entry and verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login failures and pre-confirmation mismatches raise `PatError`. A mismatch stops confirmation.
+- The result's `status` is `accepted` for a verified receipt number and details, `rejected` for explicit rejection of the entire order, or `unknown` for an uncertain outcome. **An `unknown` purchase may have succeeded. Check the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.** A partial cart or unverified acceptance blocks further purchases and deposits in the session.
 
 ### Registered-bank deposits
 
-**Calling `pat.deposit(1000)` requests a real 1,000 yen transfer from the registered bank to 即PAT.** Login and purchase never initiate deposits. Pay-easy deposits and withdrawals are unsupported.
+**`pat.deposit(1000)` requests a real 1,000 yen transfer.** The client supports no automatic deposits, Pay-easy deposits or withdrawals. Use multiples of 100 yen, up to 5,000 yen per session. Under [JRA's fee rules](https://www.jra.go.jp/faq/pop04/1_37.html), the screen must identify the first or second deposit of the day. Overnight deposits count toward the next betting day. An `accepted` instruction may still be processing at the bank. For `unknown`, check the transfer history (入出金履歴照会) without resubmitting.
 
-- `amount_yen` is a positive integer in multiples of 100. The library limits deposits to 5,000 yen per session. It cannot track funds across sessions.
-- Following [JRA's fee guidance](https://www.jra.go.jp/faq/pop04/1_37.html), the client only proceeds when PAT identifies this as the first or second deposit. Overnight deposits count toward the next betting day. Unverifiable counts or amounts raise `PatError` before execution.
-- An `accepted` result in `PatDeposit` confirms receipt of the instruction. The bank may still be processing it. Check the purchase limit on PAT. For `unknown`, check the official transfer history (入出金履歴照会) without resubmitting. A failed verification or unknown outcome blocks deposits and purchases in the same session.
+### Terms and authentication
+
+This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps.
+
+The client keeps credentials and cookies out of persistent storage and separate from the public `Client`. It retains the PIN in memory for deposits during the session. Authentication and confirmation are never retried automatically. A `re-entry` message calls for checking the credential source and field mapping privately. Repeated PIN errors can [suspend access](https://www.jra.go.jp/faq/pop04/1_4.html). Disable debug output and keep credentials and traffic private. See [design and verification](./docs/architecture.md).
 
 ## Requests and errors
 

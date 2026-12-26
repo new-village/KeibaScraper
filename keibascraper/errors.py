@@ -27,4 +27,4 @@ class CacheError(KeibaScraperError):
 
 
 class PatError(KeibaScraperError):
-    """The PAT session failed or a purchase could not be verified before submission."""
+    """The PAT session failed or a transaction stopped before confirmation."""

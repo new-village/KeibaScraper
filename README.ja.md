@@ -181,73 +181,74 @@ with ks.Client() as client:
 
 ## 即PAT（任意）
 
-**`purchase()` は実際の購入を確定します。成立後の取消・変更はできません。** 以下の例は関数と買い目を定義するだけです。`submit_order` を呼ぶと、追加の対話なしで送信まで進みます。
+### 1. ログインせずに注文を確認する
 
-JRAのPC版通常投票と登録銀行からの入金指示を対象にしています。20歳以上の加入者本人による利用に限ります。[即PAT約定](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf)と[禁止・注意事項](https://www.jra.go.jp/dento/soku/instructions/kinshi.html)を確認してください。代理投票、商業目的の利用、取得情報の第三者への提供は禁止されています。JRAは連携アプリでの投票を保証していません。[操作ガイド](https://www.jra.go.jp/dento/soku/instructions/guide.html)と[公式体験版](https://jra.jp/IPAT_TAIKEN/index.html)に基づいて検証しました。体験版では入金できないため、入金にはガイド28ページに基づく模擬画面を使用しています。
+`PatOrder` はレースIDの形式と買い目を検査し、合計を計算します。通常のインストールだけで使えます。下の過去レースの例では合計300円です。通信も購入も発生しません。
 
-開発中の動作確認では、macOSで本番PC版への手動ログイン（Chrome）と自動ログイン（`PatClient` と新規Chromiumセッション）に各1回成功しました。自動ログインでは番号の保存をオフにし、通常投票ボタンと購入限度額の表示を確認しました。Linuxのクラウド環境では加入者情報の再入力を求められ、原因は未特定です。本番での入金・投票は行っていません。
+```python
+import keibascraper as ks
+
+bets = [
+    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
+]
+order = ks.PatOrder("2025060105021211", bets)
+print(order.race_id, order.bets, order.total_amount_yen)
+```
+
+全8券種でオッズと同じ `bet_type` と `numbers` を使います。枠連は枠番、馬単と3連単は着順どおり、ほかは昇順です。1レース1〜255点で重複は不可、1点100〜999,900円の100円単位、合計100万円までです。`order.bets` はコピーです。変更するときは新しい注文を作ってください。
+
+### 2. 購入限度額と当日の受付一覧を照会する
 
 ```bash
 python -m pip install "keibascraper[pat]>=4.3,<5"
 python -m playwright install chromium
 ```
 
+4項目は呼び出し側で用意し、先頭のゼロを含めて半角の文字列で渡します。加入者番号は5か6から始まる数字8桁（55始まりを除く）、暗証番号とP-ARS番号は各数字4桁、INET-IDはI・Oを除く英数字8文字です。環境変数名はこの例での選択です。
+
 ```python
+import os
+
 import keibascraper as ks
 
-
-def account_summary(credentials: dict[str, str]) -> tuple[int, list[ks.PatReceipt]]:
-    with ks.PatClient(**credentials) as pat:
-        return pat.balance(), pat.history()
-
-
-def submit_order(credentials: dict[str, str], race_id: str, bets: list[ks.PatBet]) -> ks.PatPurchase:
-    with ks.PatClient(**credentials) as pat:
-        return pat.purchase(race_id, bets)
-
-
-bets = [
-    ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100),
-    ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=200),
-]
+credentials = {
+    "subscriber_id": os.environ["PAT_SUBSCRIBER_ID"],
+    "pin": os.environ["PAT_PIN"],
+    "pars_number": os.environ["PAT_PARS_NUMBER"],
+    "inet_id": os.environ["PAT_INET_ID"],
+}
+with ks.PatClient(**credentials) as pat:
+    limit_yen = pat.balance()
+    receipts = pat.history()
 ```
 
-`credentials` は呼び出し側で用意し、次の4項目をすべて半角の文字列で渡します。先頭のゼロも保持してください。
+`with` で専用のChromiumにログインし、終了時はログアウトを試みてセッションを破棄します。1つのクライアントを同じスレッドで1回だけ使用します。Jupyterでも同じ同期APIを使えます。`balance()` は購入限度額（円）、`history()` は当日の受付区分・番号・時刻を返します。買い目の詳細は公式画面で確認してください。
 
-| キー | 内容 |
-|---|---|
-| `subscriber_id` | 即PATの加入者番号（数字8桁、5または6で始まり、55始まりを除く） |
-| `pin` | 暗証番号（数字4桁） |
-| `pars_number` | P-ARS番号（数字4桁） |
-| `inet_id` | INET-ID（英数字8文字、I・Oを除く） |
+### 3. 確認した注文を送信する
 
-`with` に入ると専用のChromiumでログインし、終了時はログアウトを試みてセッションを破棄します。同じスレッドで1回だけ使ってください。認証情報とCookieを保存せず、公開情報の `Client` とも共有しません。ブラウザーのデバッグ出力は無効にしてください。認証情報の保管、購入判断、資金管理、履歴の保存は呼び出し側が担当します。入金指示に必要な暗証番号だけはセッション中にメモリに保持し、終了時に参照を破棄します。
+**`purchase()` は追加の対話なしで実購入を確定します。成立後の取消・変更はできません。** 次の例は関数を定義するだけです。購入を決めたときだけ、当日か翌日（日本時間）のレースで作った注文を渡して関数を呼びます。
 
-[JRAの動作確認環境](https://www.jra.go.jp/dento/dousa.html)に記載の推奨解像度を満たすように、画面を1280×900に設定し、JavaScriptを有効にしています。ブラウザーがCookie無効と報告した場合は、認証情報を入力する前に停止します。ログイン情報の保存欄はオフのままです。Linux上のChromiumはJRAの動作確認対象に含まれていません。
+```python
+def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
+    with ks.PatClient(**credentials) as pat:
+        return pat.purchase(order)
+```
 
-ログイン時の `PatError` は、入力欄の照合失敗、送信操作を確認できない場合、操作後の画面遷移がない場合、遷移後にメニューを確認できない場合を区別します。再入力の要求（`re-entry`）はブラウザーの警告（`browser alert`）とページ内の表示（`page text`）を区別し、どの段階で検出したかを示します。
-
-- `re-entry of member details` は、加入者番号・暗証番号・P-ARS番号の3項目をまとめて挙げる再入力要求です。原因や該当項目は特定できません。送信を繰り返さず、本人が手元で設定先と入力内容を照合してください。特に `pin` と `pars_number` はどちらも数字4桁のため、取り違えても形式検査を通ります。
-- `after a background POST response` は、加入者情報の画面で非同期のPOSTに応答があったことだけを示します。HTTP 200でも再入力を求められる場合があります。
-- [暗証番号を複数回間違えた旨の表示](https://www.jra.go.jp/faq/pop04/1_4.html)が出た場合は、利用が一時停止されている可能性があります。JRAの案内に従ってください。
-
-ログイン中のブラウザーダイアログ、約定への同意や本人の確認が必要な表示では、自動で同意・再送せずに停止します。投票メニューでは通常投票ボタンと購入限度額の両方を確認します。診断にはエラーの定型文だけを使い、警告の原文、認証情報、Cookie、送信内容は共有しないでください。
-
-- `balance()` は画面上の購入限度額を円単位の整数で返します。
-- `history()` は当日分の受付一覧（照会内容・受付番号・受付時刻）を返します。買い目の詳細は公式画面で確認してください。公式体験版の再生では模擬投票の前後で一覧が変わらず、新しい受付番号の反映は検証できませんでした。
-- `purchase(race_id, bets)` は日本時間の当日か翌日のJRAの1レースを対象に、1〜255点を受け取ります。全8券種でオッズと同じ `bet_type` と `numbers` を使います。枠連は枠番、馬単・3連単は着順どおりで、それ以外は昇順に正規化します。重複は不可です。1点100〜999,900円の100円単位、1回の合計は100万円までです。
-- 任意のキーワード引数 `confirm_before` にタイムゾーン付き日時を渡すと、購入準備前と確定前に期限を検査し、確定ボタンの待ち時間を制限します。JRAへの到着時刻は保証できません。成否不明の場合は再送しないでください。
-- 公開出馬表で16桁のIDを照合し、PAT画面で競馬場・曜日・レース番号、券種、買い目、個別金額、合計を確認します。不正な引数は `ValueError`、ログイン失敗や確定前の照合不一致は `PatError` になります。照合できなければ確定しません。
-
-`PatPurchase` には依頼内容と合計が入ります。`accepted` は受付明細と受付番号を確認済み、`rejected` は全件不受理の明示、`unknown` は成否不明です。後者2つでは `receipt_number` は `None` です。認証・購入確定を自動再試行しません。入力途中の失敗や受付未確認の後は同じセッションでの追加購入を止めます。**`unknown` でも購入が成立している可能性があります。再送せず、[JRAの案内](https://www.jra.go.jp/faq/pop04/1_5.html)に従って公式の投票履歴を確認してください。** 別セッションとの重複は検出できません。
+- ノートブックでは注文を作るセルと送信するセルを分けます。一度処理に使った `PatOrder` は、別セッションでも再使用できません。**注文を作り直すと別の注文になります。** `pat.purchase(race_id, bets)` も呼ぶたびに新規注文を作って送信します。
+- 任意の `confirm_before` にタイムゾーン付き日時を渡すと、公開出馬表の取得前後と確定直前に期限を検査し、最後のクリックの待ち時間を制限します。JRAへの到着時刻は保証できません。
+- 公開出馬表で16桁のIDを、PATで競馬場・曜日・レース番号、券種、組み合わせ、各金額、合計を照合します。引数の不備は `ValueError`、ログイン失敗や確定前の不一致は `PatError` です。照合に失敗した注文は確定しません。
+- 戻り値の `status` は受付番号と明細を確認できたら `accepted`、明示的な全件不受理なら `rejected`、成否不明なら `unknown` です。**`unknown` でも購入が成立している可能性があります。再送せず[公式の投票履歴](https://www.jra.go.jp/faq/pop04/1_5.html)を確認してください。** 入力途中の失敗や受付未確認の後は同じセッションで入金・購入を停止します。
 
 ### 登録銀行からの入金
 
-**`pat.deposit(1000)` を呼び出すと、登録銀行から即PATへ実際に1,000円の入金を指示します。** ログインや購入の際に自動で入金することはありません。ペイジー入金と出金には対応していません。
+**`pat.deposit(1000)` は実際に1,000円の入金を指示します。** 自動入金、ペイジー入金、出金はありません。100円単位で1セッション合計5,000円までです。[手数料の案内](https://www.jra.go.jp/faq/pop04/1_37.html)に従い、画面で当日1回目か2回目と確認できる場合に限ります。夜間発売中は翌日分です。`accepted` は入金指示の受付を示し、銀行処理中の場合もあります。`unknown` は再送せず「入出金履歴照会」を確認してください。
 
-- `amount_yen` は100円単位の正の整数です。ライブラリの上限は1セッション合計5,000円です。別セッションの金額は合算しません。
-- [JRAの手数料案内](https://www.jra.go.jp/faq/pop04/1_37.html)に従い、画面で1回目または2回目と確認できる場合だけ進みます。夜間発売中は翌日分に数えます。回数・金額などを確認できない場合は実行前に `PatError` で止まります。
-- `PatDeposit` の `accepted` は入金指示の受付を示し、銀行処理中の場合もあります。購入限度額への反映は公式画面で確認してください。`unknown` では再送せず「入出金履歴照会」を確認してください。確認途中の失敗や成否不明の後は、同じセッションで入金と購入を停止します。
+### 利用条件と認証
+
+JRAのPC版通常投票と登録銀行からの入金指示を対象にしています。20歳以上の加入者本人による利用に限ります。[即PAT約定](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf)と[禁止・注意事項](https://www.jra.go.jp/dento/soku/instructions/kinshi.html)を確認してください。代理投票、商業目的の利用、取得情報の第三者への提供は禁止されています。JRAは連携アプリでの投票を保証していません。
+
+認証情報やCookieは保存せず、公開情報の `Client` とも共有しません。入金用の暗証番号はセッション中だけメモリに保持します。認証や確定操作は自動再試行しません。再入力要求（`re-entry`）では送信を繰り返さず、設定先と入力項目を確認してください。[暗証番号の誤入力による利用停止](https://www.jra.go.jp/faq/pop04/1_4.html)に注意し、デバッグ出力を無効にして認証情報や通信内容を共有しないでください。[検証範囲と設計方針](./docs/architecture.ja.md)も参照してください。
 
 ## 通信と例外
 

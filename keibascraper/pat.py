@@ -2,61 +2,45 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from threading import get_ident
-from typing import TypeVar, get_args
+from typing import TypeVar, overload
 
 from . import jra
 from ._pat_browser import PatPage
+from ._pat_order import PatOrder
 from .client import Client
-from .errors import ParseError, PatError
-from .parse import selection
-from .records import BetType, PatBet, PatDeposit, PatPurchase, PatReceipt
-
-
-def _bets(bets: list[PatBet]) -> list[PatBet]:
-    if not isinstance(bets, list) or not 1 <= len(bets) <= 255:
-        raise ValueError("Expected 1 to 255 PAT bets")
-    checked: list[PatBet] = []
-    seen: set[tuple[BetType, tuple[int, ...]]] = set()
-    for bet in bets:
-        if not isinstance(bet, dict) or bet.keys() != PatBet.__required_keys__:
-            raise ValueError("Expected bet_type, numbers and amount_yen")
-        kind, numbers, amount = bet["bet_type"], bet["numbers"], bet["amount_yen"]
-        if type(kind) is not str or kind not in get_args(BetType):
-            raise ValueError("Invalid PAT market")
-        if type(amount) is not int or not 100 <= amount <= 999900 or amount % 100:
-            raise ValueError("Expected 1 to 9999 whole units of 100 yen")
-        if type(numbers) is not tuple or any(
-            type(n) is not int or n > (8 if kind == "bracket" else 18) for n in numbers
-        ):
-            raise ValueError("Invalid PAT selection")
-        try:
-            numbers = selection(kind, numbers)
-        except ParseError:
-            raise ValueError("Invalid PAT selection") from None
-        if (kind, numbers) in seen:
-            raise ValueError("Duplicate PAT selection")
-        seen.add((kind, numbers))
-        checked.append(PatBet(bet_type=kind, numbers=numbers, amount_yen=amount))
-    if sum(b["amount_yen"] for b in checked) > 1_000_000:
-        raise ValueError("PAT total exceeds 1,000,000 yen per order")
-    return checked
+from .errors import PatError
+from .records import PatBet, PatDeposit, PatPurchase, PatReceipt
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _check_deadline(deadline: datetime | None) -> None:
-    if deadline is not None:
-        if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
-            raise ValueError("Expected an aware confirmation deadline")
-        if _now() >= deadline:
-            raise PatError("Confirmation deadline passed")
+def _timeout(deadline: datetime | None) -> int | None:
+    if deadline is None:
+        return None
+    if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
+        raise ValueError("Expected an aware confirmation deadline")
+    remaining = int((deadline - _now()).total_seconds() * 1000)
+    if remaining <= 0:  # Zero disables Playwright's timeout.
+        raise PatError("Confirmation deadline passed")
+    return min(remaining, 10_000)
+
+
+def _notebook_worker() -> ThreadPoolExecutor | None:
+    # Sync Playwright cannot run on a thread that already runs asyncio.
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return ThreadPoolExecutor(max_workers=1)
 
 
 def _check_entry(rid: str) -> None:
@@ -73,13 +57,6 @@ _T = TypeVar("_T")
 _PatClient = TypeVar("_PatClient", bound="PatClient")
 
 
-def _guard(message: str, action: Callable[[], _T]) -> _T:
-    # Raise outside the handler. Browser exceptions may contain form values.
-    with suppress(Exception):
-        return action()
-    raise PatError(message)
-
-
 class PatClient:
     """Use once in a with block. A purchase is a real, irreversible submission."""
 
@@ -93,6 +70,7 @@ class PatClient:
         self._stack = ExitStack()
         self._page: PatPage | None = None
         self._owner = get_ident()
+        self._worker: ThreadPoolExecutor | None = None
         self._blocked = False
         self._deposited = 0
         self._deposit_number = 0
@@ -100,10 +78,21 @@ class PatClient:
     def __getstate__(self) -> None:
         raise TypeError("PAT clients cannot be serialized")
 
+    def _run(self, action: Callable[[], _T], error: str | None = None) -> _T:
+        # Keep browser calls, including startup and shutdown, on one thread.
+        try:
+            if self._worker:
+                return self._worker.submit(action).result()
+            return action()
+        except Exception:
+            if error is None:
+                raise
+        # Never chain a browser exception. It can include form values.
+        raise PatError(error)
+
     def _login(self, page: PatPage) -> None:
         if self._credentials is None:
             raise PatError("Missing PAT credentials")
-        # Discard the underlying browser exception and its form arguments.
         with suppress(Exception):
             page.login(*self._credentials)
             return
@@ -114,55 +103,56 @@ class PatClient:
             raise PatError("Use a new PatClient for each session")
         self._owner = get_ident()
         try:
-            page = _guard(
-                "Cannot start PAT browser. Disable debugging and install keibascraper[pat] and Chromium",
+            self._worker = _notebook_worker()
+            page = self._run(
                 lambda: PatPage(self._stack),
+                "Cannot start PAT browser. Disable debugging and install keibascraper[pat] and Chromium",
             )
-            self._login(page)
+            self._run(lambda: self._login(page))
+            self._stack.callback(page.logout)
             self._page = page
+            return self
         except BaseException:
             self.close()
             raise
         finally:
             self._credentials = None
-        return self
 
     def __exit__(self, *args: object) -> None:
         self.close()
 
     def close(self) -> None:
         """Attempt logout, always discard the isolated browser session."""
-        self._credentials = None
-        page, self._page = self._page, None
-        try:
-            if page:
-                with suppress(Exception):
-                    page.logout()
-        finally:
-            # Cleanup must not obscure a receipt or encourage a retry.
-            with suppress(Exception):
-                self._stack.close()
+        if self._page and self._owner != get_ident():
+            raise PatError("Close PatClient on the thread that opened it")
+        self._credentials = self._page = None
+        # ExitStack runs every cleanup even if logout fails.
+        with suppress(Exception):
+            self._run(self._stack.close)
+        if self._worker:
+            self._worker.shutdown()
+            self._worker = None
 
-    def _active(self) -> PatPage:
+    def _active(self, *, writing: bool = False) -> PatPage:
         if not self._page or self._owner != get_ident():
             raise PatError("Use PatClient inside its with block on the same thread")
+        if writing and self._blocked:
+            raise PatError("Transactions disabled for this session. Check PAT history")
         return self._page
 
     def balance(self) -> int:
         """Displayed PAT purchase limit in yen, not the bank account balance."""
         page = self._active()
-        return _guard("Cannot verify PAT purchase limit", page.balance)
+        return self._run(page.balance, "Cannot verify PAT purchase limit")
 
     def history(self) -> list[PatReceipt]:
         """Receipt summaries on the current PAT betting day's history screen."""
         page = self._active()
-        return _guard("Cannot verify PAT receipt history", page.history)
+        return self._run(page.history, "Cannot verify PAT receipt history")
 
     def deposit(self, amount_yen: int) -> PatDeposit:
         """Request a real, fee-free transfer from the registered bank. Never retry unknown."""
-        page = self._active()
-        if self._blocked:
-            raise PatError("Transactions disabled for this session. Check PAT history")
+        page = self._active(writing=True)
         if type(amount_yen) is not int or amount_yen < 100 or amount_yen % 100:
             raise ValueError("Expected whole units of 100 yen")
         if self._deposited + amount_yen > 5000:
@@ -170,9 +160,9 @@ class PatClient:
         if self._deposit_number >= 2:
             raise PatError("No fee-free deposits left")
         self._blocked = True
-        result = _guard(
-            "Cannot verify a fee-free PAT deposit. Execution stopped before submission",
+        result = self._run(
             lambda: page.deposit(amount_yen, self._deposit_number),
+            "Cannot verify a fee-free PAT deposit. Execution stopped before submission",
         )
         if result["status"] == "accepted":
             self._deposited += amount_yen
@@ -180,31 +170,51 @@ class PatClient:
             self._blocked = False
         return result
 
+    @overload
+    def purchase(self, order: PatOrder, /, *, confirm_before: datetime | None = None) -> PatPurchase: ...
+
+    @overload
     def purchase(
         self, race_id: str, bets: list[PatBet], *, confirm_before: datetime | None = None
+    ) -> PatPurchase: ...
+
+    def purchase(
+        self,
+        race_id: str | PatOrder,
+        bets: list[PatBet] | None = None,
+        *,
+        confirm_before: datetime | None = None,
     ) -> PatPurchase:
-        """Submit once. Never resubmit an unknown result without checking PAT."""
-        page = self._active()
-        if self._blocked:
-            raise PatError("Purchases disabled for this session. Check PAT history")
-        _check_deadline(confirm_before)
-        jra.race_key(race_id)
-        items = _bets(bets)
-        total = sum(item["amount_yen"] for item in items)
-        order = PatPurchase(
-            race_id=race_id, bets=items, total_amount_yen=total, status="unknown", receipt_number=None
+        """Submit a reviewed order or a new race and bet list. Never retry an unknown result."""
+        page = self._active(writing=True)
+        _timeout(confirm_before)
+        if isinstance(race_id, PatOrder) and bets is None:
+            draft = race_id
+        elif isinstance(race_id, str) and bets is not None:
+            draft = PatOrder(race_id, bets)
+        else:
+            raise ValueError("Pass a PatOrder or a race_id and a list of bets")
+        order = draft._claim()
+        self._run(
+            lambda: _check_entry(order["race_id"]), "Cannot verify the current JRA entry for this race"
         )
-        _guard("Cannot verify the current JRA entry for this race", lambda: _check_entry(race_id))
-        # Never reuse a partially filled cart, or a session with an ambiguous outcome.
+        _timeout(confirm_before)
+        # An incomplete cart or an uncertain receipt blocks all further writes.
         self._blocked = True
-        _guard(
-            "PAT order could not be verified. Purchase was not confirmed", lambda: page.prepare(order)
+        self._run(
+            lambda: page.prepare(order),
+            "PAT order could not be verified. Purchase was not confirmed",
         )
-        _check_deadline(confirm_before)
-        # Once confirmation starts any failure leaves the outcome unknown.
-        with suppress(Exception):
-            receipt = page.confirm(order, confirm_before=confirm_before)
-            order["receipt_number"] = receipt
-            order["status"] = "rejected" if receipt is None else "accepted"
-            self._blocked = receipt is None
+
+        def submit() -> None:
+            # An expired deadline is a known stop. Once the click starts any
+            # exception leaves the result unknown, even a Playwright timeout.
+            timeout = _timeout(confirm_before)
+            with suppress(Exception):
+                receipt = page.confirm(order, timeout=timeout)
+                order["receipt_number"] = receipt
+                order["status"] = "rejected" if receipt is None else "accepted"
+                self._blocked = receipt is None
+
+        self._run(submit)
         return order

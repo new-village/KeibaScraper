@@ -1,5 +1,6 @@
 """Exercise real browser controls on a synthetic, offline origin."""
 
+import asyncio
 import shutil
 import unittest
 from datetime import date, datetime, time, timedelta, timezone
@@ -372,6 +373,34 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.events, ["login"])
         self.assertIsNone(caught.exception.__context__)
         self.assertTrue(self.page.is_closed())
+
+    def test_notebook_order_and_repeated_cell(self):
+        # Jupyter runs user code on an active asyncio loop.
+        order = ks.PatOrder(RID, [WIN])
+
+        async def run():
+            with client() as pat:
+                self.assertEqual(pat.balance(), 12300)
+                self.assertEqual(pat.history()[0]["receipt_number"], "0003")
+                receipt = pat.purchase(order)
+                self.assertEqual(receipt["status"], "accepted")
+            with client() as pat, self.assertRaisesRegex(ks.PatError, "already been used"):
+                pat.purchase(order)
+
+        asyncio.run(run())
+        self.assertEqual(self.events, ["review", "submit", "logout", "logout"])
+
+    def test_expired_in_dialog_never_clicks_or_reuses_cart(self):
+        start = datetime.now(timezone.utc)
+        end = start + timedelta(seconds=1)
+        with client() as pat, patch("keibascraper.pat._now", side_effect=[start, start, end]):
+            with self.assertRaisesRegex(ks.PatError, "deadline"):
+                pat.purchase(ks.PatOrder(RID, [WIN]), confirm_before=end)
+            with self.assertRaises(ks.PatError):
+                pat.purchase(RID, [WIN])
+            with self.assertRaises(ks.PatError):
+                pat.deposit(100)
+        self.assertEqual(self.events, ["review", "logout"])
 
     def test_entry_to_receipt(self):
         with client() as pat:

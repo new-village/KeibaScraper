@@ -9,9 +9,10 @@ KeibaScraper is a Python SDK for retrieving JRA data for analysis. A user should
 1. **Choose a race.** Use `race_list` to find race IDs for a given date, or supply a known ID directly.
 2. **Fetch data.** Use `load` to retrieve entries or odds. The SDK handles JRA requests and parsing and returns typed dictionaries.
 3. **Run your own model.** Select the fields you need and optionally convert the records to a DataFrame. You choose the features, model, selections and stakes.
-4. **Review and submit an order (proposed).** Review the race, bet type, combinations and total stake, then explicitly confirm submission.
+4. **Review an order (optional).** Create `order = ks.PatOrder(race_id, bets)` to check the race, markets, combinations and total stake offline.
+5. **Submit (optional).** In a separate cell, sign in with `PatClient` and call `pat.purchase(order)` only if you decide to purchase.
 
-The current public data API covers steps 1 and 2. Step 3 runs in the user's Python code. Step 4 describes a future design.
+Steps 1–4 work without PAT credentials or a browser. Only step 5, PAT account queries and deposits need the optional installation.
 
 ## Where new features belong
 
@@ -19,11 +20,19 @@ The current public data API covers steps 1 and 2. Step 3 runs in the user's Pyth
 |---|---|---|
 | Retrieval | Fetch requested records and preserve published fields and source times | Choose when to fetch data and which history to keep |
 | Analysis | Document fields, types and missing values | Prepare features, predict, evaluate and allocate a budget |
-| Orders (proposed) | Validate, preview, submit and check the status of a specified order | Decide whether to order and explicitly request submission |
+| Orders | Validate, preview, submit and check the status of a specified order | Decide whether to order and explicitly request submission |
 
 For example, the SDK can fetch pre-race odds once. The caller decides whether to poll every meeting on a schedule or act on a change in odds.
 
+## PAT responsibilities and verification
+
+- `PatOrder` keeps the reviewed selections. Editing the input or the copy returned by `order.bets` leaves the order unchanged. The object is consumed when entry verification starts. Rerunning the creation cell makes another order. The caller handles reconciliation across orders.
+- Each `PatClient` handles one login. With an active event loop, as in Jupyter, a dedicated thread owns the browser. The public `Client` shares no cookies or caches with the browser. Entry verification disables retries and caching.
+- `purchase(race_id, bets)` follows the same validation and screen checks. The client verifies every line again at the confirmation dialog. If the response after confirmation cannot be verified, it returns `unknown`. Check the official history without resubmitting because the order may have succeeded.
+- Login disables saved details and verifies both the regular betting button and purchase limit. The client stops on agreements and re-entry prompts. `PatError` reports a fixed description of the stage. A background POST response or HTTP 200 alone cannot establish a session.
+
+The previous desktop implementation reached the live menu on macOS and cloud Linux. Chromium on Linux is outside [JRA's tested environments](https://www.jra.go.jp/dento/dousa.html). We tested the refactor on synthetic screens. Live purchases, transfers and receipt history updates remain unverified. The [official demo](https://jra.jp/IPAT_TAIKEN/index.html) showed unchanged history after simulated purchases and excluded deposits. Deposit tests use a synthetic screen based on page 28 of the [desktop guide](https://www.jra.go.jp/dento/soku/instructions/guide.html).
+
 ## Possible extensions
 
-- **A betting client (PAT)** would be separate from public data access. Preview and confirmation would be separate operations so rerunning a data or prediction cell could never place an order. A confirmation could be used only once. If submission has an unknown outcome, check acceptance before retrying. Keep credentials out of notebook output and logs.
 - **MCP support**, if added, would be an optional module calling the Python API. Its default scope would be read-only, on-demand access to public data, with no order permissions. Python users would need neither an MCP server nor its dependencies.
