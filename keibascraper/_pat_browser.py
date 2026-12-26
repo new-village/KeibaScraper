@@ -13,7 +13,7 @@ from . import jra
 from .records import BetType, PatBet, PatDeposit, PatPurchase, PatReceipt
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Locator, Page
+    from playwright.sync_api import Dialog, Locator, Page, Response
 
 _URL = "https://www.ipat.jra.go.jp/"
 _MARKET: dict[BetType, str] = {
@@ -31,6 +31,7 @@ _RESULT = "bet-list-result"
 _TOTAL = 'input[ng-model="vm.cAmountTotal"]'
 _DIALOG = '[role="dialog"]:not([aria-hidden="true"]):visible'
 _HOME = 'button[ui-sref="bet.basic"]:visible'
+_REENTRY = re.compile(r"再度.{0,12}入力|再入力", re.DOTALL)
 
 
 def _browser(stack: ExitStack) -> Page:
@@ -205,54 +206,110 @@ class PatPage:
     def __init__(self, stack: ExitStack) -> None:
         self.page = _browser(stack)
         self._pin = ""
+        self._login_stage = "at the INET-ID step"
+
+    def _reentry(self, where: str) -> str:
+        return f"PAT requested re-entry {where} {self._login_stage}. Do not retry automatically"
 
     def login(self, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
         page = self.page
-        page.goto(_URL)
-        if not page.evaluate("navigator.cookieEnabled"):
-            self.login_error = "PAT requires cookies. Stopped before entering login information"
-            raise ValueError("Browser cookies disabled")
-        _fill_login(page, {"inetid": inet_id})
-        page.locator('a[title="ログイン"]').click()
-        self.login_error = "PAT member form could not be verified"
-        _fill_login(page, {"i": subscriber_id, "p": pin, "r": pars_number})
+        dialog_error = ""
+        navigated = False
 
-        # A document load distinguishes a new page from an in-place validation
-        # response. Never collect request URLs, headers, cookies or form data.
+        def interrupted(dialog: Dialog) -> None:
+            # The PC demo validates member input with a native alert. Never
+            # retain the message, accept a prompt or continue after dismissal.
+            nonlocal dialog_error
+            if not dialog_error:
+                if dialog.type == "alert" and _REENTRY.search(dialog.message):
+                    dialog_error = self._reentry("in a browser alert")
+                else:
+                    dialog_error = "PAT displayed a browser dialog requiring review on the official site"
+            with suppress(Exception):
+                dialog.dismiss()
+            with suppress(Exception):
+                page.close()
+
+        # Ignore background GETs. Even a POST response is only a timing marker.
+        # Never collect URLs, headers or payloads.
+        def responded(response: Response) -> None:
+            request = response.request
+            if not navigated and request.method == "POST" and request.resource_type in ("xhr", "fetch"):
+                self._login_stage = "after a background POST response on the member form"
+
         def loaded(_page: Page) -> None:
+            nonlocal navigated
+            navigated = True
+            self._login_stage = "after navigation"
             self.login_error = "PAT page loaded but the betting menu could not be verified"
 
-        self.login_error = "PAT login did not reach a new page after the member form"
-        page.on("domcontentloaded", loaded)
+        page.on("dialog", interrupted)
         try:
+            page.goto(_URL)
+            if not page.evaluate("navigator.cookieEnabled"):
+                self.login_error = "PAT requires cookies. Stopped before entering login information"
+                raise ValueError("Browser cookies disabled")
+            _fill_login(page, {"inetid": inet_id})
+            page.locator('a[title="ログイン"]').click()
+            self._login_stage = "on the member form"
+            self.login_error = "PAT member form could not be verified"
+            _fill_login(page, {"i": subscriber_id, "p": pin, "r": pars_number})
+
+            self.login_error = (
+                "PAT member form submission could not be verified. Do not retry automatically"
+            )
+            page.on("response", responded)
+            page.on("domcontentloaded", loaded)
             page.locator('a[title="ネット投票メニューへ"]').click()
+            if not navigated:
+                self.login_error = "PAT login did not reach a new page after the member form"
             self._wait_for_menu()
         finally:
+            page.remove_listener("dialog", interrupted)
+            page.remove_listener("response", responded)
             page.remove_listener("domcontentloaded", loaded)
+            if dialog_error:
+                self.login_error = dialog_error
+        _require(not dialog_error)
         # The registered-bank screen requires the PAT PIN again.
         self._pin = pin
 
     def _wait_for_menu(self) -> None:
         page = self.page
-        notice = 'button.btn-ok[ui-sref="home"]:visible'
-        # The menu shell can render before the mandatory notice.
-        ready = page.locator('td:visible:text-is("購入限度額") + td').filter(
-            has_text=re.compile(r"[0-9]")
+        notice = page.locator('button.btn-ok[ui-sref="home"]:visible')
+        # The menu can show the button before the limit or give way to a notice.
+        # Wait for the currency unit, then validate the entire amount below.
+        limit = page.locator('td:visible:text-is("購入限度額") + td:visible').filter(
+            has_text=re.compile(r"\d\s*円")
         )
-        rejected = page.get_by_text(re.compile("再度.{0,12}入力")).and_(page.locator(":visible"))
+        ready = page.locator("body").filter(has=limit).filter(has=page.locator(_HOME))
+        rejected = page.get_by_text(_REENTRY).and_(page.locator(":visible"))
         # On the live member page a background check can display an inline
         # message or an agreement *before* navigation to the betting menu.
         agreement = page.locator("#contract_area:visible")
         message = page.locator("#switch_area:visible")
-        menu = ready.or_(page.locator(notice))
-        menu.or_(rejected).or_(agreement).or_(message).first.wait_for()
-        _require(page.url.startswith(_URL))
-        if agreement.count():
-            self.login_error = "PAT requires the member to review the agreement on the official site"
-            raise ValueError("PAT agreement required")
-        if rejected.count():
-            self.login_error = "PAT requested re-entry of login information. Do not retry automatically"
-            raise ValueError("PAT requested re-entry")
+
+        def wait_for(target: Locator) -> None:
+            target.or_(rejected).or_(agreement).first.wait_for()
+            _require(page.url.startswith(_URL))
+            if agreement.count():
+                self.login_error = "PAT requires the member to review the agreement on the official site"
+                raise ValueError("PAT agreement required")
+            if rejected.count():
+                # PAT names all three member fields together. Do not infer
+                # which field failed or include any site text in the error.
+                where = "in page text"
+                if message.count() == 1:
+                    note = _compact(message.inner_text())
+                    if _REENTRY.search(note) and all(
+                        label in note for label in ("加入者番号", "暗証番号", "P-ARS")
+                    ):
+                        where = "of member details in page text"
+                self.login_error = self._reentry(where)
+                raise ValueError("PAT requested re-entry")
+
+        menu = ready.or_(notice)
+        wait_for(menu.or_(message))
         if message.count():
             # Return, retry and continue all use the same OK label. Only click
             # the control explicitly wired to continue to the betting menu.
@@ -262,10 +319,15 @@ class PatPage:
             )
             _require(forward.count() == 1 and _compact(forward.input_value()) == "OK")
             forward.click()
-            menu.first.wait_for()
-        if page.locator(notice).count():
-            page.locator(notice).click()
-        ready.wait_for()
+            wait_for(menu)
+        _require(not message.count())
+        if notice.count():
+            _require(page.get_by_role("heading", name="重要なお知らせ", exact=True).count() == 1)
+            _require(_compact(notice.inner_text()) == "OK")
+            notice.click()
+            wait_for(ready)
+        _require(not notice.count() and not message.count())
+        _integer(limit.inner_text(), "円")
         page.locator(_HOME).wait_for()
         _require(page.url.startswith(_URL))
 

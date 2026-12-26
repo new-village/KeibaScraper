@@ -183,7 +183,9 @@ with ks.Client() as client:
 
 **`purchase()` places a real order. Accepted purchases cannot be cancelled or changed.** The example only defines functions and selections. Calling `submit_order` submits the order without another interactive prompt.
 
-This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). The demo excludes deposits, so transfer tests use a synthetic screen based on page 28 of the PC guide. Successful live login, deposits and purchases remain unverified.
+This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). The demo excludes deposits, so transfer tests use a synthetic screen based on page 28 of the PC guide.
+
+During development on macOS, we logged in to the live desktop site once manually in Chrome and once with `PatClient`. The client used a fresh Chromium session with saved login details disabled and verified the regular betting button and purchase limit. In a Linux cloud environment, PAT requested re-entry of the member details. The cause is still unknown. We did not submit any deposits or orders on the live site.
 
 ```bash
 python -m pip install "keibascraper[pat]>=4.3,<5"
@@ -223,10 +225,16 @@ Entering the context logs in through a dedicated Chromium instance. Exiting atte
 
 The client enables JavaScript and sets a 1280×900 viewport to meet [JRA’s recommended resolution](https://www.jra.go.jp/dento/dousa.html). If the browser reports that cookies are disabled, login stops before entering credentials. The client keeps the option to remember login details off. JRA does not list Chromium on Linux among its tested environments.
 
-Login errors (`PatError`) distinguish an unverified form, a request to re-enter information, no observed navigation and an unverified menu after navigation. The client stops for agreements and messages requiring personal review. It never accepts terms or repeats authentication. HTTP 200 alone does not confirm login. When reporting a failure, share only the fixed error message. Keep cookies and request data private.
+Login errors (`PatError`) distinguish unverified inputs, an unverified submit action, no observed navigation after the click and an unverified menu after navigation. A `re-entry` error identifies the stage and whether the request appeared in a `browser alert` or in `page text`.
+
+- `re-entry of member details` means the message names the subscriber ID, PIN and P-ARS number together. It does not identify the cause or a specific field. Stop and privately check the values and their mapping. Both `pin` and `pars_number` have four digits, so swapping them passes format validation.
+- `after a background POST response` indicates that a background POST received a response on the member screen. Even HTTP 200 can accompany a request to re-enter information.
+- If the site warns about repeated PIN errors, access may be temporarily suspended. Follow [JRA’s instructions](https://www.jra.go.jp/faq/pop04/1_4.html).
+
+The client stops on browser dialogs during login, agreements and messages requiring personal review. It never accepts terms or repeats authentication. It checks both the regular betting button and the purchase limit before returning a session. When reporting a failure, share only the fixed error message. Keep alert text, credentials, cookies and request data private.
 
 - `balance()` returns the displayed purchase limit in whole yen.
-- `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
+- `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections. When we replayed the official demo, the list stayed the same after a simulated order, so we could not verify that new receipts appear in the history.
 - `purchase(race_id, bets)` takes 1–255 distinct bets on one JRA race today or tomorrow in Japan. All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets use frame numbers. Exacta and trifecta preserve order. Other selections are sorted. Each stake is 100–999,900 yen in multiples of 100. The order limit is 1,000,000 yen.
 - The client checks the 16-digit ID against the public entry, then verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login or pre-confirmation verification failures raise `PatError`. A mismatch stops confirmation.
 

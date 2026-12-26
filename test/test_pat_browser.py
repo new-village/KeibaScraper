@@ -62,26 +62,29 @@ class BrowserTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def _staged_login(self):
+    def _staged_login(self, *, before_check=""):
         # Check the synthetic values at click time, independent of the client's
         # own checks. Only empty forms are submitted, even on the offline origin.
         self.screen = """<input name="saveCookie" type="checkbox" checked>
-            <input name="inetid"><form method="post" action="/member"></form>
+            <input name="inetid" type="text" maxlength="12"><form method="post" action="/member"></form>
             <a title="ログイン" href="#" onclick="
                 const fields = document.getElementsByTagName('input');
                 if (fields.saveCookie.checked || fields.inetid.value !== 'X'.repeat(8)) return false;
                 document.forms[0].submit(); return false">Login</a>"""
         self.routes["member"] = """
             <input name="saveCookie" type="checkbox" checked>
-            <input name="i"><input name="p" type="password"><input name="r">
+            <input name="i" type="text" maxlength="8">
+            <input name="p" type="password" maxlength="4">
+            <input name="r" type="text" maxlength="4">
             <form method="post" action="/menu"></form>
             <a href="#" title="ネット投票メニューへ" onclick="
                 const fields = document.getElementsByTagName('input');
                 if (fields.saveCookie.checked || fields.i.value !== '5' + '0'.repeat(7) ||
                     fields.p.value !== '0'.repeat(4) || fields.r.value !== '0' + '1'.repeat(3))
                     return false;
+                BEFORE_CHECK
                 fetch('/check', {method: 'POST'}).then(() => document.forms[0].submit());
-                return false;">Next</a>"""
+                return false;">Next</a>""".replace("BEFORE_CHECK", before_check)
         self.routes["check"] = "ok"
         self.routes["data"] = "ok"
 
@@ -131,6 +134,14 @@ class BrowserTests(unittest.TestCase):
             self.fail("Missing navigation")
         self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
 
+    def test_member_button_not_clickable(self):
+        self._staged_login()
+        self.routes["member"] = self.routes["member"].replace(">Next</a>", "></a>")
+        with self.assertRaisesRegex(ks.PatError, "member form submission"), client():
+            self.fail("An empty, unstyled menu link is not a successful click")
+        self.assertEqual(self.events, [("POST", "document", "member")])
+        self.assertTrue(self.page.is_closed())
+
     def test_login_after_async_menu_load(self):
         self._staged_login()
         self.routes["menu"] = """<script>
@@ -142,6 +153,97 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
         self.assertEqual(self.events.count(("POST", "fetch", "data")), 1)
         self.assertEqual(self.events[-1], "logout")
+
+    def test_login_waits_for_formatted_limit_after_button(self):
+        self._staged_login()
+        # The live menu button can appear before the amount is ready. Use a
+        # synthetic partial amount to ensure a digit alone cannot end the wait.
+        self.routes["menu"] = (
+            fixture("pat").replace("12,300円", '<span id="limit">12,300</span>')
+            + """<script>
+            setTimeout(() => document.getElementById('limit').append('円'), 300)
+            </script>"""
+        )
+        with client() as pat:
+            self.assertEqual(pat.balance(), 12300)
+        self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+        self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
+        self.assertEqual(self.events[-1], "logout")
+
+    def test_login_notice_after_partial_menu(self):
+        self._staged_login()
+        # The demo can show the menu shell, then a notice, then the usable menu.
+        self.routes["menu"] = """<table><tr><td>購入限度額</td><td>0円</td></tr></table>
+            <section hidden><h1>重要なお知らせ</h1>
+              <button class="btn-ok" ui-sref="home" onclick="
+                recordEvent('notice');
+                fetch('/data').then(r => r.text()).then(s => document.body.innerHTML=s)
+              ">OK</button>
+            </section>
+            <script>setTimeout(() => document.querySelector('section').hidden = false, 200)</script>"""
+        self.routes["data"] = fixture("pat")
+        with client() as pat:
+            self.assertEqual(pat.balance(), 12300)
+        self.assertEqual(self.events.count("notice"), 1)
+        self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+        self.assertEqual(self.events[-1], "logout")
+
+    def test_member_alert_is_not_a_navigation_timeout(self):
+        # The PC demo reports invalid fields in a native alert, outside the DOM.
+        self._staged_login(
+            before_check=r"""alert('加入者番号、暗証番号、P-ARS番号に誤りがあります。\n再度入力し直してください。'
+                    + fields.p.value + 'private detail'); return false;""",
+        )
+        with (
+            self.assertRaisesRegex(ks.PatError, "re-entry.*browser alert on the member form") as caught,
+            client(),
+        ):
+            self.fail("A native validation alert must stop login")
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn("private detail", str(caught.exception))
+        self.assertNotIn("0" * 4, str(caught.exception))
+        self.assertEqual(self.events, [("POST", "document", "member")])
+        self.assertTrue(self.page.is_closed())
+
+    def test_browser_alert_at_inet_id_step(self):
+        self._staged_login()
+        self.screen = self.screen.replace("document.forms[0].submit()", "alert('再入力してください。')")
+        with (
+            self.assertRaisesRegex(ks.PatError, "re-entry.*browser alert at the INET-ID step"),
+            client(),
+        ):
+            self.fail("A first-step alert must not allow entry into the member form")
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.page.is_closed())
+
+    def test_member_alert_after_background_response(self):
+        self._staged_login()
+        self.routes["member"] = self.routes["member"].replace(
+            "document.forms[0].submit()", "alert('再度入力してください。')"
+        )
+        with (
+            self.assertRaisesRegex(
+                ks.PatError, "re-entry.*browser alert after a background POST response"
+            ),
+            client(),
+        ):
+            self.fail("Unexpected login")
+        self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
+        self.assertTrue(self.page.is_closed())
+
+    def test_login_does_not_accept_or_ignore_a_dialog(self):
+        self._staged_login()
+        self.routes["member"] = self.routes["member"].replace(
+            "document.forms[0].submit()",
+            """{ if (confirm('private detail')) recordEvent('agree'); document.forms[0].submit() }""",
+        )
+        self.routes["menu"] = fixture("pat")
+        with self.assertRaisesRegex(ks.PatError, "browser dialog") as caught, client():
+            self.fail("A menu after an unexpected prompt must not establish a session")
+        self.assertNotIn("private detail", str(caught.exception))
+        self.assertNotIn("agree", self.events)
+        self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+        self.assertTrue(self.page.is_closed())
 
     def _member_message(self, area, action):
         self._staged_login()
@@ -166,10 +268,52 @@ class BrowserTests(unittest.TestCase):
         self.routes["member"] += """<script>
             document.querySelector('section').prepend('入力に誤りがあります。再度入力してください。');
             </script>"""
-        with self.assertRaisesRegex(ks.PatError, "re-entry"), client():
+        with (
+            self.assertRaisesRegex(ks.PatError, "re-entry.*page text after a background POST response"),
+            client(),
+        ):
             self.fail("An inline rejection must end the session")
         self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "fetch", "check")])
         self.assertTrue(self.page.is_closed())
+
+    def test_member_check_http_200_can_require_reentry(self):
+        # Synthetic PC flow. The validation POST contains no fields and the
+        # visible message identifies the group, never an individual bad value.
+        self._staged_login(
+            before_check="""const check = new XMLHttpRequest();
+                check.open('POST', '/check');
+                check.onload = () => {
+                    const message = document.querySelector('section');
+                    message.prepend(check.responseText);
+                    message.hidden = false;
+                };
+                check.send(); return false;""",
+        )
+        self.routes["member"] += """<section id="switch_area" hidden>
+            <input type="button" value="OK" onclick="JavaScript:SwitchPreviousPage();return false;">
+            </section><script>function SwitchPreviousPage() {recordEvent('retry')}</script>"""
+        self.routes["check"] = (
+            "加入者番号、暗証番号、Ｐ－ＡＲＳ番号に誤りがあります。再度入力してください。private detail"
+        )
+        with (
+            self.assertRaisesRegex(ks.PatError, "re-entry of member details.*background") as caught,
+            client(),
+        ):
+            self.fail("An HTTP 200 member check is not proof of login")
+        self.assertNotIn("private detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(self.events, [("POST", "document", "member"), ("POST", "xhr", "check")])
+        self.assertTrue(self.page.is_closed())
+
+    def test_background_get_is_not_a_member_submission(self):
+        self._member_message("switch_area", "SwitchPreviousPage")
+        self.routes["member"] = (
+            self.routes["member"].replace("fetch('/check', {method: 'POST'})", "fetch('/data')")
+            + """<script>document.querySelector('section').prepend('再度入力してください。')</script>"""
+        )
+        with self.assertRaisesRegex(ks.PatError, "re-entry in page text on the member form"), client():
+            self.fail("Loading unrelated data cannot establish a login response")
+        self.assertEqual(self.events, [("POST", "document", "member"), ("GET", "fetch", "data")])
 
     def test_login_continues_only_to_menu(self):
         self._member_message("switch_area", "ReqModernFrame")
@@ -177,6 +321,24 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(pat.balance(), 12300)
         self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
         self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+
+    def test_rejection_after_forward_is_not_a_missing_menu(self):
+        self._member_message("switch_area", "ReqModernFrame")
+        self.routes["menu"] = "<p>入力に誤りがあります。再度入力してください。</p>"
+        with self.assertRaisesRegex(ks.PatError, "re-entry.*page text after navigation"), client():
+            self.fail("A subsequent rejection must stop login")
+        self.assertEqual(self.events.count(("POST", "fetch", "check")), 1)
+        self.assertEqual(self.events.count(("POST", "document", "menu")), 1)
+        self.assertTrue(self.page.is_closed())
+
+    def test_unrecognized_notice_is_not_acknowledged(self):
+        self._staged_login()
+        self.routes["menu"] = """<h1>内容に同意してください</h1>
+            <button class="btn-ok" ui-sref="home" onclick="recordEvent('agree')">OK</button>"""
+        with self.assertRaises(ks.PatError), client():
+            self.fail("Only the known notice can be acknowledged")
+        self.assertNotIn("agree", self.events)
+        self.assertTrue(self.page.is_closed())
 
     def test_login_never_retries_or_agrees(self):
         for area, action, reason in [
@@ -275,6 +437,19 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(pat.purchase(RID, [WIN])["status"], "unknown")
             with self.assertRaises(ks.PatError):
                 pat.purchase(RID, [WIN])
+        self.assertEqual(self.events, ["review", "submit", "logout"])
+
+    def test_changed_receipt_details_block_resubmission(self):
+        with client() as pat:
+            self.page.evaluate("""() => {const send = accept;
+                accept = () => {send(); result.querySelector('.vote-content + td').innerText = '13'} }""")
+            result = pat.purchase(RID, [WIN])
+            self.assertEqual(result["status"], "unknown")
+            self.assertIsNone(result["receipt_number"])
+            with self.assertRaises(ks.PatError):
+                pat.purchase(RID, [WIN])
+            with self.assertRaises(ks.PatError):
+                pat.deposit(100)
         self.assertEqual(self.events, ["review", "submit", "logout"])
 
     def test_explicit_rejection(self):
