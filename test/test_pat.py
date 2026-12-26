@@ -3,7 +3,7 @@
 import pickle
 import unittest
 from contextlib import ExitStack
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import keibascraper as ks
@@ -143,6 +143,23 @@ class PatTests(unittest.TestCase):
                 session.purchase(RID, [WIN])
         self.ui.prepare.assert_not_called()
         self.ui.confirm.assert_not_called()
+
+    def test_confirmation_deadline(self):
+        now = datetime.now(timezone.utc)
+        deadline = now + timedelta(minutes=2)
+        with client() as session:
+            with self.assertRaises(ValueError):
+                session.purchase(RID, [WIN], confirm_before=now.replace(tzinfo=None))
+            with self.assertRaises(ks.PatError):
+                session.purchase(RID, [WIN], confirm_before=now)
+            self.entry.assert_not_called()
+            with (
+                patch("keibascraper.pat._now", side_effect=[now, deadline]),
+                self.assertRaises(ks.PatError),
+            ):
+                session.purchase(RID, [WIN], confirm_before=deadline)
+            self.ui.prepare.assert_called_once()
+            self.ui.confirm.assert_not_called()
 
     def test_order_limit(self):
         self.assertEqual(len(pat._bets([WIN, PAIR | {"amount_yen": 999900}])), 2)

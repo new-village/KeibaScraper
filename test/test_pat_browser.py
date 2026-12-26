@@ -2,7 +2,7 @@
 
 import shutil
 import unittest
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
 from importlib.util import find_spec
 from unittest.mock import patch
 
@@ -382,7 +382,9 @@ class BrowserTests(unittest.TestCase):
                 ks.PatBet(bet_type="exacta", numbers=(6, 3), amount_yen=300),
                 ks.PatBet(bet_type="bracket", numbers=(4, 4), amount_yen=100),
             ]
-            purchase = pat.purchase(RID, bets)
+            purchase = pat.purchase(
+                RID, bets, confirm_before=datetime.now(timezone.utc) + timedelta(minutes=1)
+            )
             self.assertEqual(purchase["status"], "accepted")
             self.assertEqual(purchase["receipt_number"], "0004")
             self.assertEqual(purchase["total_amount_yen"], 500)
