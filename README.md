@@ -3,7 +3,7 @@
 [![CI](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml)
 [![PyPI](https://img.shields.io/pypi/v/keibascraper)](https://pypi.org/project/keibascraper/)
 
-[日本語](./README.ja.md) · [Record reference](./Schema.md) · [Development and releases](./CONTRIBUTING.md)
+[日本語](./README.ja.md) · [Record reference](./Schema.md) · [Design](./docs/architecture.md) · [Development and releases](./CONTRIBUTING.md)
 
 KeibaScraper reads race and horse data from [JRA](https://jra.jp/) into typed Python dictionaries. Version 4 requires Python 3.10+ and uses JRA exclusively. Version 4 breaks compatibility with v3. Replace 12-digit race IDs with new 16-digit IDs that include the race date. Use `load("horse", horse_id)` to get both pedigree and history. Support for netkeiba and SQL generation has been removed.
 

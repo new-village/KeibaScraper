@@ -3,7 +3,7 @@
 [![CI](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/new-village/KeibaScraper/actions/workflows/ci.yaml)
 [![PyPI](https://img.shields.io/pypi/v/keibascraper)](https://pypi.org/project/keibascraper/)
 
-[English](./README.md) · [項目一覧](./Schema.md) · [開発・リリース手順](./CONTRIBUTING.md)
+[English](./README.md) · [項目一覧](./Schema.md) · [設計方針](./docs/architecture.ja.md) · [開発・リリース手順](./CONTRIBUTING.md)
 
 [JRA公式サイト](https://jra.jp/)からレースと競走馬の情報を取得し、型定義付きのPython辞書を返します。v4はPython 3.10以上に対応し、取得元をJRAに限定しています。v3とは互換性がありません。v3の12桁のレースIDは使えないため、開催日を含む16桁のIDを取得し直してください。出走履歴は `load("horse", horse_id)` で血統と一緒に返します。netkeibaからの取得とSQL生成は廃止しました。
 
