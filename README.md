@@ -183,7 +183,7 @@ with ks.Client() as client:
 
 **`purchase()` places a real order. Accepted purchases cannot be cancelled or changed.** The example only defines functions and selections. Calling `submit_order` submits the order without another interactive prompt.
 
-This client supports regular JRA desktop betting for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used offline screens based on the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). Live accounts are unverified.
+This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps. Testing used the [guide](https://www.jra.go.jp/dento/soku/instructions/guide.html) and [official demo](https://jra.jp/IPAT_TAIKEN/index.html). The demo excludes deposits, so transfer tests use a synthetic screen based on page 28 of the PC guide. Successful live login, deposits and purchases remain unverified.
 
 ```bash
 python -m pip install "keibascraper[pat]>=4.3,<5"
@@ -219,7 +219,7 @@ Supply `credentials` from your own secret store. Pass all four values as ASCII s
 | `pars_number` | Four-digit P-ARS number |
 | `inet_id` | Eight alphanumeric characters excluding I and O |
 
-Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client cannot deposit or withdraw money.
+Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client keeps the PAT PIN in memory for deposit authorization during the session and releases its reference at logout.
 
 - `balance()` returns the displayed purchase limit in whole yen.
 - `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
@@ -227,6 +227,14 @@ Entering the context logs in through a dedicated Chromium instance. Exiting atte
 - The client checks the 16-digit ID against the public entry, then verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login or pre-confirmation verification failures raise `PatError`. A mismatch stops confirmation.
 
 `PatPurchase` includes the requested bets and total. `accepted` means the receipt and its details were verified. `rejected` means PAT explicitly refused the whole order. Otherwise the result is `unknown`. Only an accepted order has a `receipt_number`. The client never retries authentication or confirmation. A failed cart or missing acceptance blocks further purchases in that session. **An `unknown` purchase may have succeeded. Do not resubmit. Check the official betting history as [JRA advises](https://www.jra.go.jp/faq/pop04/1_5.html).** Separate sessions cannot detect duplicate submissions.
+
+### Registered-bank deposits
+
+**Calling `pat.deposit(1000)` requests a real 1,000 yen transfer from the registered bank to 即PAT.** Login and purchase never initiate deposits. Pay-easy deposits and withdrawals are unsupported.
+
+- `amount_yen` is a positive integer in multiples of 100. The library limits deposits to 5,000 yen per session. It cannot track funds across sessions.
+- Following [JRA's fee guidance](https://www.jra.go.jp/faq/pop04/1_37.html), the client only proceeds when PAT identifies this as the first or second deposit. Overnight deposits count toward the next betting day. Unverifiable counts or amounts raise `PatError` before execution.
+- An `accepted` result in `PatDeposit` confirms receipt of the instruction. The bank may still be processing it. Check the purchase limit on PAT. For `unknown`, check the official transfer history (入出金履歴照会) without resubmitting. A failed verification or unknown outcome blocks deposits and purchases in the same session.
 
 ## Requests and errors
 

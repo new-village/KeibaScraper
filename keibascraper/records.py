@@ -188,3 +188,10 @@ class PatReceipt(TypedDict):
     category: str
     receipt_number: str
     received_at: time
+
+
+class PatDeposit(TypedDict):
+    amount_yen: int
+    deposit_number: int
+    status: Literal["accepted", "unknown"]
+    receipt_id: str | None

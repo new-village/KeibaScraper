@@ -20,14 +20,20 @@ class BrowserTests(unittest.TestCase):
         from playwright.sync_api import BrowserType
 
         self.events = []
+        self.screen = fixture("pat")
         launch = BrowserType.launch
         original = ui._browser
 
         def offline(stack):
             page = original(stack)
             page.context.set_offline(True)
-            page.route("**/*", lambda r: r.fulfill(body=fixture("pat"), content_type="text/html"))
-            page.expose_function("recordEvent", self.events.append)
+            page.route("**/*", lambda r: r.fulfill(body=self.screen, content_type="text/html"))
+            page.context.set_default_timeout(2000)
+            page.context.route(
+                "https://pat.invalid/deposit",
+                lambda r: r.fulfill(body=fixture("pat_deposit"), content_type="text/html"),
+            )
+            page.context.expose_function("recordEvent", self.events.append)
             page.set_default_timeout(1500)
             self.page = page
             return page
@@ -41,6 +47,18 @@ class BrowserTests(unittest.TestCase):
         ]:
             mock.start()
             self.addCleanup(mock.stop)
+
+    def test_authentication_stops_on_rejection(self):
+        self.screen = self.screen.replace(
+            'title="ネット投票メニューへ"',
+            """title="ネット投票メニューへ" onclick="recordEvent('login');
+                document.body.innerText='入力に誤りがあります。再度入力してください。'" """,
+        )
+        with self.assertRaises(ks.PatError) as caught, client():
+            self.fail("Unexpected login")
+        self.assertEqual(self.events, ["login"])
+        self.assertIsNone(caught.exception.__context__)
+        self.assertTrue(self.page.is_closed())
 
     def test_entry_to_receipt(self):
         with client() as pat:
@@ -122,3 +140,45 @@ class BrowserTests(unittest.TestCase):
             with self.assertRaises(ks.PatError):
                 pat.purchase(RID, [WIN])
         self.assertEqual(self.events, ["review", "submit", "logout"])
+
+    def test_free_deposits(self):
+        with client() as pat:
+            first = pat.deposit(1000)
+            self.assertEqual(
+                first,
+                ks.PatDeposit(
+                    amount_yen=1000, status="accepted", receipt_id="000000001", deposit_number=1
+                ),
+            )
+            self.page.evaluate("window.count = 2")
+            self.assertEqual(pat.deposit(1000)["deposit_number"], 2)
+            with self.assertRaises(ks.PatError):
+                pat.deposit(1000)
+            self.assertEqual(self.page.context.pages, [self.page])
+            page = pat._page
+        self.assertFalse(page._pin)
+        self.assertEqual(self.events, ["next", "execute", "refresh"] * 2 + ["logout"])
+
+    def test_deposit_preflight(self):
+        for mode in ("third", "fee", "changed", "late", "invalidPIN", "total"):
+            self.events.clear()
+            with self.subTest(mode=mode), client() as pat:
+                self.page.evaluate("m => window.mode = m", mode)
+                with self.assertRaises(ks.PatError):
+                    pat.deposit(1000)
+                self.assertEqual(self.page.context.pages, [self.page])
+                self.assertEqual(self.events, [] if mode == "third" else ["next"])
+
+    def test_unverified_deposit_receipt(self):
+        for mode in ("badReceipt", "badAmount", "disconnect"):
+            self.events.clear()
+            with self.subTest(mode=mode), client() as pat:
+                self.page.evaluate("m => window.mode = m", mode)
+                result = pat.deposit(1000)
+                self.assertEqual(result["status"], "unknown")
+                self.assertIsNone(result["receipt_id"])
+                with self.assertRaises(ks.PatError):
+                    pat.deposit(1000)
+                with self.assertRaises(ks.PatError):
+                    pat.purchase(RID, [WIN])
+                self.assertEqual(self.events, ["next", "execute"])

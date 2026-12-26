@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from . import jra
-from .records import BetType, PatBet, PatPurchase, PatReceipt
+from .records import BetType, PatBet, PatDeposit, PatPurchase, PatReceipt
 
 if TYPE_CHECKING:
     from playwright.sync_api import Locator, Page
@@ -108,9 +108,77 @@ def _verify(panel: Locator, order: PatPurchase, *, result: bool) -> None:
         _require(panel.locator(_TOTAL).input_value() == str(total))
 
 
+_AMOUNT_LABEL = r"入金額\s*[（(]\s*チャージ額\s*[）)]"
+
+
+def _control(page: Page, pattern: str) -> Locator:
+    name = re.compile(r"^\s*" + pattern + r"\s*$")
+    return page.get_by_role("button", name=name).or_(page.get_by_role("link", name=name))
+
+
+def _value(page: Page, label: str) -> Locator:
+    # Read only the value adjacent to the exact label, never a page-wide amount.
+    key = page.locator("th:visible, td:visible").filter(has_text=re.compile(r"^\s*" + label + r"\s*$"))
+    return key.locator("xpath=following-sibling::td[1]")
+
+
+def _deposit_number(page: Page) -> int:
+    _require(page.url.startswith(_URL))
+    number = _integer(_value(page, "本日入金回数").inner_text(), "回目")
+    _require(number in (1, 2))
+    return number
+
+
+def _check_deposit(page: Page, amount: int, number: int) -> str:
+    _require(_deposit_number(page) == number)
+    _require(_integer(_value(page, _AMOUNT_LABEL).inner_text(), "円") == amount)
+    bank = _compact(_value(page, "利用銀行").inner_text())
+    _require(bool(bank))
+    for label, expected in [(r"(?:入金)?手数料", 0), (r"(?:合計金額|引落金額|引き落とし金額)", amount)]:
+        value = _value(page, label)
+        if value.count():
+            _require(_integer(value.inner_text(), "円") == expected)
+    return bank
+
+
+def _deposit(form: Page, amount: int, previous: int, pin: str) -> PatDeposit:
+    """PC registered-bank deposit only. Never submit on an unknown screen."""
+    form.get_by_text("入出金メニュー", exact=True).first.wait_for()
+    _require(form.url.startswith(_URL))
+    _control(form, r"入金指示(?:\s*[（(]購入資金のチャージ[）)])?").click()
+    form.get_by_text(re.compile(r"^入金額\s*[（(]チャージ額[）)]\s*入力$")).wait_for()
+    number = _deposit_number(form)
+    _require(number > previous)
+    field = _value(form, _AMOUNT_LABEL).locator("input:visible")
+    field.fill(str(amount))
+    _require(field.input_value() == str(amount))
+    _control(form, "次へ").click()
+
+    form.get_by_text("入金指示", exact=True).first.wait_for()
+    bank = _check_deposit(form, amount, number)
+    secret = _value(form, "暗証番号").locator('input[type="password"]:visible')
+    secret.fill(pin)
+    _require(secret.input_value() == pin)
+    _require(_check_deposit(form, amount, number) == bank)
+    submit = _control(form, "実行")
+    _require(submit.count() == 1 and submit.is_enabled() and form.url.startswith(_URL))
+    result = PatDeposit(amount_yen=amount, deposit_number=number, receipt_id=None, status="unknown")
+    # Only this click can move funds. A lost response never authorizes a retry.
+    with suppress(Exception):
+        submit.click()
+        form.get_by_text("入金指示完了", exact=True).first.wait_for()
+        _require(_check_deposit(form, amount, number) == bank)
+        receipt = _compact(_value(form, "受付ID").inner_text())
+        _require(bool(re.fullmatch("[0-9]+", receipt)))
+        result["receipt_id"] = receipt
+        result["status"] = "accepted"
+    return result
+
+
 class PatPage:
     def __init__(self, stack: ExitStack) -> None:
         self.page = _browser(stack)
+        self._pin = ""
 
     def login(self, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
         page = self.page
@@ -120,20 +188,31 @@ class PatPage:
             ({"i": subscriber_id, "p": pin, "r": pars_number}, "ネット投票メニューへ"),
         ):
             _require(page.url.startswith(_URL))
-            page.locator('input[name="saveCookie"]').uncheck()
+            remember = page.locator('input[name="saveCookie"]')
+            remember.uncheck()
             for name, value in fields.items():
-                page.locator(f'input[name="{name}"]').fill(value)
+                field = page.locator(f'input[name="{name}"]')
+                if name == "p":
+                    _require(field.get_attribute("type") == "password")
+                field.fill(value)
+            for name, value in fields.items():
+                _require(page.locator(f'input[name="{name}"]').input_value() == value)
+            _require(not remember.is_checked() and page.url.startswith(_URL))
             page.locator(f'a[title="{title}"]').click()
         notice = 'button.btn-ok[ui-sref="home"]:visible'
         # The menu shell can render before the mandatory notice.
         ready = page.locator('td:visible:text-is("購入限度額") + td').filter(
             has_text=re.compile(r"[0-9]")
         )
-        ready.or_(page.locator(notice)).first.wait_for()
+        rejected = page.get_by_text(re.compile("再度.{0,12}入力")).and_(page.locator(":visible"))
+        ready.or_(page.locator(notice)).or_(rejected).first.wait_for()
+        _require(not rejected.count())
         if page.locator(notice).count():
             page.locator(notice).click()
         ready.wait_for()
         page.locator(_HOME).wait_for()
+        # The registered-bank screen requires the PAT PIN again.
+        self._pin = pin
 
     def _menu(self) -> None:
         page = self.page
@@ -176,6 +255,25 @@ class PatPage:
         finally:
             panel.get_by_text("閉じる", exact=True).click()
             panel.wait_for(state="hidden")
+
+    def deposit(self, amount: int, previous: int) -> PatDeposit:
+        self._menu()
+        page = self.page
+        _require(bool(self._pin) and page.url.startswith(_URL))
+        menu = _control(page, r"入出金(?:メニュー)?\s*・\s*ペイジー(?:入金)?")
+        with page.expect_popup() as opened:
+            menu.click()
+        form = opened.value
+        try:
+            result = _deposit(form, amount, previous, self._pin)
+        finally:
+            with suppress(Exception):
+                form.close()
+        if result["status"] == "accepted":
+            # A refresh error must not hide an already accepted instruction.
+            with suppress(Exception):
+                _control(page, "更新").click()
+        return result
 
     def _set(self, bet: PatBet, index: int) -> None:
         page = self.page
@@ -259,6 +357,7 @@ class PatPage:
         return receipt[1]
 
     def logout(self) -> None:
+        self._pin = ""
         page = self.page
         page.set_default_timeout(2500)
         if (

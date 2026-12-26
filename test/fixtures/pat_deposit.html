@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Synthetic registered-bank popup. No PIN or bank data is read. -->
+<section id="menu">
+  <h1>入出金メニュー</h1>
+  <button onclick="start()">入金指示（購入資金のチャージ）</button>
+  <button onclick="recordEvent('wrong path')">出金指示</button>
+  <button onclick="recordEvent('wrong path')">ペイジー入金</button>
+</section>
+<section id="entry" hidden>
+  <h2>入金額（チャージ額）入力</h2>
+  <table>
+    <tr><th>本日入金回数</th><td class="seq"></td></tr>
+    <tr><th>入金額（チャージ額）</th><td><input id="stake">円</td></tr>
+  </table>
+  <p>1日の入金3回目から15円/回の手数料がかかります。</p>
+  <button onclick="review()">次へ</button>
+</section>
+<section id="check" hidden>
+  <h2>入金指示</h2>
+  <table>
+    <tr><th>本日入金回数</th><td class="seq"></td></tr>
+    <tr><th>入金額（チャージ額）</th><td class="amount"></td></tr>
+    <tr><th>利用銀行</th><td>テスト銀行</td></tr>
+    <tr><th>暗証番号</th><td><input type="password" oninput="mutate()"></td></tr>
+  </table>
+  <button onclick="execute()">実行</button>
+</section>
+<section id="receipt" hidden>
+  <h2>入金指示完了</h2>
+  <table>
+    <tr><th>受付ID</th><td id="receiptId">000000001</td></tr>
+    <tr><th>本日入金回数</th><td class="seq"></td></tr>
+    <tr><th>入金額（チャージ額）</th><td class="amount"></td></tr>
+    <tr><th>利用銀行</th><td>テスト銀行</td></tr>
+  </table>
+</section>
+<script>
+  const mode = opener.mode;
+  function start() {
+    const sequence = mode === 'third' ? 3 : (opener.count || 1);
+    document.querySelectorAll('.seq').forEach(x => x.innerText = sequence + ' 回目');
+    menu.hidden = true;
+    entry.hidden = false;
+  }
+  function review() {
+    recordEvent('next');
+    const yen = Number(stake.value).toLocaleString('en-US') + '円';
+    document.querySelectorAll('.amount').forEach(x => x.innerText = yen);
+    if (mode === 'changed') check.querySelector('.amount').innerText = '9,000円';
+    if (mode === 'fee') {
+      check.querySelector('tbody').insertAdjacentHTML('beforeend', '<tr><th>入金手数料</th><td>15円</td></tr>');
+    }
+    if (mode === 'total') {
+      check.querySelector('tbody').insertAdjacentHTML('beforeend', '<tr><th>引落金額</th><td>1,015円</td></tr>');
+    }
+    check.hidden = false;
+    entry.hidden = true;
+  }
+  function mutate() {
+    if (mode === 'invalidPIN') check.querySelector('input').value = '';
+    if (mode === 'late') check.querySelector('.seq').innerText = '3回目';
+  }
+  async function execute() {
+    await recordEvent('execute');
+    if (mode === 'disconnect') return window.close();
+    check.hidden = true;
+    receipt.hidden = false;
+    if (mode === 'badReceipt') receiptId.innerText = '不明';
+    if (mode === 'badAmount') receipt.querySelector('.amount').innerText = '1,100円';
+  }
+</script>

@@ -189,3 +189,28 @@ class PatTests(unittest.TestCase):
         for text in ["円", "1,23円", "100.00円", "△100円", "100万円"]:
             with self.assertRaises(ValueError):
                 _integer(text, "円")
+
+    def test_deposit_validation(self):
+        self.ui.deposit.return_value = ks.PatDeposit(
+            status="accepted", deposit_number=1, amount_yen=5000, receipt_id="000000001"
+        )
+        with client() as session:
+            for value in (-100, 0, 1, 101, 5100, 100.0, True, "1000"):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    session.deposit(value)
+            self.ui.deposit.assert_not_called()
+            self.assertEqual(session.deposit(5000)["amount_yen"], 5000)
+            with self.assertRaises(ValueError):
+                session.deposit(100)
+        self.ui.deposit.assert_called_once_with(5000, 0)
+        self.ui.confirm.assert_not_called()
+
+    def test_failed_deposit_does_not_leak_or_resubmit(self):
+        self.ui.deposit.side_effect = RuntimeError("sensitive data")
+        with client() as session:
+            for _ in range(2):
+                with self.assertRaises(ks.PatError) as caught:
+                    session.deposit(1000)
+                self.assertIsNone(caught.exception.__context__)
+                self.assertNotIn("sensitive", str(caught.exception))
+        self.ui.deposit.assert_called_once()

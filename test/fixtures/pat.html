@@ -3,7 +3,7 @@
 <!-- Synthetic controls for offline tests. Login field values are never read. -->
 <input name="saveCookie" type="checkbox" checked>
 <input name="inetid"><a href="#" title="ログイン">Login</a>
-<input name="i"><input name="p"><input name="r">
+<input name="i"><input name="p" type="password"><input name="r">
 <a href="#" title="ネット投票メニューへ">Next</a>
 <table><tr><td>購入限度額</td><td>12,300円</td></tr></table>
 <button ui-sref="bet.basic">通常投票</button>
@@ -94,3 +94,6 @@
     result.querySelector('.heading-line').innerText = '受付番号：0004 受付時刻：09:50 受付組数：' + orders.length;
   }
 </script>
+
+<button onclick="window.open('/deposit')">入出金メニュー・ペイジー</button>
+<button onclick="recordEvent('refresh')">更新</button>

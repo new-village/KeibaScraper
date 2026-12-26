@@ -14,7 +14,7 @@ from ._pat_browser import PatPage
 from .client import Client
 from .errors import ParseError, PatError
 from .parse import selection
-from .records import BetType, PatBet, PatPurchase, PatReceipt
+from .records import BetType, PatBet, PatDeposit, PatPurchase, PatReceipt
 
 
 def _bets(bets: list[PatBet]) -> list[PatBet]:
@@ -82,6 +82,8 @@ class PatClient:
         self._page: PatPage | None = None
         self._owner = get_ident()
         self._blocked = False
+        self._deposited = 0
+        self._deposit_number = 0
 
     def __getstate__(self) -> None:
         raise TypeError("PAT clients cannot be serialized")
@@ -142,6 +144,28 @@ class PatClient:
         """Receipt summaries on the current PAT betting day's history screen."""
         page = self._active()
         return _guard("Cannot verify PAT receipt history", page.history)
+
+    def deposit(self, amount_yen: int) -> PatDeposit:
+        """Request a real, fee-free transfer from the registered bank. Never retry unknown."""
+        page = self._active()
+        if self._blocked:
+            raise PatError("Transactions disabled for this session. Check PAT history")
+        if type(amount_yen) is not int or amount_yen < 100 or amount_yen % 100:
+            raise ValueError("Expected whole units of 100 yen")
+        if self._deposited + amount_yen > 5000:
+            raise ValueError("PAT deposit limit is 5,000 yen per session")
+        if self._deposit_number >= 2:
+            raise PatError("No fee-free deposits left")
+        self._blocked = True
+        result = _guard(
+            "Cannot verify a fee-free PAT deposit. Execution stopped before submission",
+            lambda: page.deposit(amount_yen, self._deposit_number),
+        )
+        if result["status"] == "accepted":
+            self._deposited += amount_yen
+            self._deposit_number = result["deposit_number"]
+            self._blocked = False
+        return result
 
     def purchase(self, race_id: str, bets: list[PatBet]) -> PatPurchase:
         """Submit once. Never resubmit an unknown result without checking PAT."""
