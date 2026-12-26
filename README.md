@@ -221,6 +221,8 @@ Supply `credentials` from your own secret store. Pass all four values as ASCII s
 
 Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Credentials and cookies are neither persisted nor shared with the public `Client`. Disable browser debug output. The caller manages secrets, betting decisions, funds and history storage. The client keeps the PAT PIN in memory for deposit authorization during the session and releases its reference at logout.
 
+The client enables JavaScript and sets a 1280×900 viewport to meet [JRA’s recommended resolution](https://www.jra.go.jp/dento/dousa.html). If the browser reports that cookies are disabled, login stops before entering credentials. The client keeps the option to remember login details off. JRA does not list Chromium on Linux among its tested environments.
+
 Login errors (`PatError`) distinguish an unverified form, a request to re-enter information, no observed navigation and an unverified menu after navigation. The client stops for agreements and messages requiring personal review. It never accepts terms or repeats authentication. HTTP 200 alone does not confirm login. When reporting a failure, share only the fixed error message. Keep cookies and request data private.
 
 - `balance()` returns the displayed purchase limit in whole yen.

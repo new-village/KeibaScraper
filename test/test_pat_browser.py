@@ -85,6 +85,28 @@ class BrowserTests(unittest.TestCase):
         self.routes["check"] = "ok"
         self.routes["data"] = "ok"
 
+    def test_desktop_browser_settings(self):
+        self._staged_login()
+        self.screen += """<script>
+            document.cookie = 'probe=ok; Secure; SameSite=Lax; Path=/';
+            </script>"""
+        self.routes["menu"] = fixture("pat")
+        with client():
+            size = self.page.viewport_size
+            self.assertGreaterEqual(size["width"], 1024)
+            self.assertGreaterEqual(size["height"], 768)
+            self.assertTrue(self.page.evaluate("document.cookie.includes('probe=ok')"))
+
+    def test_cookies_disabled_stops_before_login(self):
+        self._staged_login()
+        self.screen += """<script>
+            Object.defineProperty(navigator, 'cookieEnabled', {value: false});
+            </script>"""
+        with self.assertRaisesRegex(ks.PatError, "cookies"), client():
+            self.fail("Cookies disabled")
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.page.is_closed())
+
     def test_login_requires_menu_after_navigation(self):
         # All responses are HTTP 200, including the page without a menu.
         self._staged_login()

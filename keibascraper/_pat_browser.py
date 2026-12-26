@@ -43,7 +43,13 @@ def _browser(stack: ExitStack) -> Page:
     browser = driver.chromium.launch()
     stack.callback(browser.close)
     context = browser.new_context(
-        accept_downloads=False, service_workers="block", locale="ja-JP", timezone_id="Asia/Tokyo"
+        accept_downloads=False,
+        service_workers="block",
+        locale="ja-JP",
+        timezone_id="Asia/Tokyo",
+        java_script_enabled=True,
+        # The default height of 720 falls below JRA's 1024 x 768 recommendation.
+        viewport={"width": 1280, "height": 900},
     )
     stack.callback(context.close)
     context.route(
@@ -203,6 +209,9 @@ class PatPage:
     def login(self, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
         page = self.page
         page.goto(_URL)
+        if not page.evaluate("navigator.cookieEnabled"):
+            self.login_error = "PAT requires cookies. Stopped before entering login information"
+            raise ValueError("Browser cookies disabled")
         _fill_login(page, {"inetid": inet_id})
         page.locator('a[title="ログイン"]').click()
         self.login_error = "PAT member form could not be verified"
