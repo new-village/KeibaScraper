@@ -16,7 +16,7 @@ from ._pat_browser import PatPage
 from ._pat_order import PatOrder
 from .client import Client
 from .errors import PatError
-from .records import PatBet, PatDeposit, PatPurchase, PatReceipt
+from .records import PatBet, PatPurchase, PatReceipt
 
 
 def _now() -> datetime:
@@ -72,8 +72,6 @@ class PatClient:
         self._owner = get_ident()
         self._worker: ThreadPoolExecutor | None = None
         self._blocked = False
-        self._deposited = 0
-        self._deposit_number = 0
 
     def __getstate__(self) -> None:
         raise TypeError("PAT clients cannot be serialized")
@@ -133,11 +131,9 @@ class PatClient:
             self._worker.shutdown()
             self._worker = None
 
-    def _active(self, *, writing: bool = False) -> PatPage:
+    def _active(self) -> PatPage:
         if not self._page or self._owner != get_ident():
             raise PatError("Use PatClient inside its with block on the same thread")
-        if writing and self._blocked:
-            raise PatError("Transactions disabled for this session. Check PAT history")
         return self._page
 
     def balance(self) -> int:
@@ -149,26 +145,6 @@ class PatClient:
         """Receipt summaries on the current PAT betting day's history screen."""
         page = self._active()
         return self._run(page.history, "Cannot verify PAT receipt history")
-
-    def deposit(self, amount_yen: int) -> PatDeposit:
-        """Request a real, fee-free transfer from the registered bank. Never retry unknown."""
-        page = self._active(writing=True)
-        if type(amount_yen) is not int or amount_yen < 100 or amount_yen % 100:
-            raise ValueError("Expected whole units of 100 yen")
-        if self._deposited + amount_yen > 5000:
-            raise ValueError("PAT deposit limit is 5,000 yen per session")
-        if self._deposit_number >= 2:
-            raise PatError("No fee-free deposits left")
-        self._blocked = True
-        result = self._run(
-            lambda: page.deposit(amount_yen, self._deposit_number),
-            "Cannot verify a fee-free PAT deposit. Execution stopped before submission",
-        )
-        if result["status"] == "accepted":
-            self._deposited += amount_yen
-            self._deposit_number = result["deposit_number"]
-            self._blocked = False
-        return result
 
     @overload
     def purchase(self, order: PatOrder, /, *, confirm_before: datetime | None = None) -> PatPurchase: ...
@@ -186,7 +162,9 @@ class PatClient:
         confirm_before: datetime | None = None,
     ) -> PatPurchase:
         """Submit a reviewed order or a new race and bet list. Never retry an unknown result."""
-        page = self._active(writing=True)
+        page = self._active()
+        if self._blocked:
+            raise PatError("Purchases disabled for this session. Check PAT history")
         _timeout(confirm_before)
         if isinstance(race_id, PatOrder) and bets is None:
             draft = race_id
@@ -199,7 +177,7 @@ class PatClient:
             lambda: _check_entry(order["race_id"]), "Cannot verify the current JRA entry for this race"
         )
         _timeout(confirm_before)
-        # An incomplete cart or an uncertain receipt blocks all further writes.
+        # An incomplete cart or an uncertain receipt blocks further purchases.
         self._blocked = True
         self._run(
             lambda: page.prepare(order),

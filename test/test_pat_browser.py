@@ -43,11 +43,6 @@ class BrowserTests(unittest.TestCase):
                 route.fulfill(body=body, content_type="text/html; charset=utf-8")
 
             page.route("**/*", respond)
-            page.context.set_default_timeout(2000)
-            page.context.route(
-                "https://pat.invalid/deposit",
-                lambda r: r.fulfill(body=fixture("pat_deposit"), content_type="text/html"),
-            )
             page.context.expose_function("recordEvent", self.events.append)
             page.set_default_timeout(1500)
             self.page = page
@@ -398,12 +393,12 @@ class BrowserTests(unittest.TestCase):
                 pat.purchase(ks.PatOrder(RID, [WIN]), confirm_before=end)
             with self.assertRaises(ks.PatError):
                 pat.purchase(RID, [WIN])
-            with self.assertRaises(ks.PatError):
-                pat.deposit(100)
         self.assertEqual(self.events, ["review", "logout"])
 
     def test_entry_to_receipt(self):
         with client() as pat:
+            self.assertIsNone(pat._credentials)
+            self.assertFalse(hasattr(pat._page, "_pin"))
             self.assertFalse(self.page.locator('[name="saveCookie"]').is_checked())
             self.assertEqual(pat.balance(), 12300)
             bets = [
@@ -479,8 +474,6 @@ class BrowserTests(unittest.TestCase):
             self.assertIsNone(result["receipt_number"])
             with self.assertRaises(ks.PatError):
                 pat.purchase(RID, [WIN])
-            with self.assertRaises(ks.PatError):
-                pat.deposit(100)
         self.assertEqual(self.events, ["review", "submit", "logout"])
 
     def test_explicit_rejection(self):
@@ -497,45 +490,3 @@ class BrowserTests(unittest.TestCase):
             with self.assertRaises(ks.PatError):
                 pat.purchase(RID, [WIN])
         self.assertEqual(self.events, ["review", "submit", "logout"])
-
-    def test_free_deposits(self):
-        with client() as pat:
-            first = pat.deposit(1000)
-            self.assertEqual(
-                first,
-                ks.PatDeposit(
-                    amount_yen=1000, status="accepted", receipt_id="000000001", deposit_number=1
-                ),
-            )
-            self.page.evaluate("window.count = 2")
-            self.assertEqual(pat.deposit(1000)["deposit_number"], 2)
-            with self.assertRaises(ks.PatError):
-                pat.deposit(1000)
-            self.assertEqual(self.page.context.pages, [self.page])
-            page = pat._page
-        self.assertFalse(page._pin)
-        self.assertEqual(self.events, ["next", "execute", "refresh"] * 2 + ["logout"])
-
-    def test_deposit_preflight(self):
-        for mode in ("third", "fee", "changed", "late", "invalidPIN", "total"):
-            self.events.clear()
-            with self.subTest(mode=mode), client() as pat:
-                self.page.evaluate("m => window.mode = m", mode)
-                with self.assertRaises(ks.PatError):
-                    pat.deposit(1000)
-                self.assertEqual(self.page.context.pages, [self.page])
-                self.assertEqual(self.events, [] if mode == "third" else ["next"])
-
-    def test_unverified_deposit_receipt(self):
-        for mode in ("badReceipt", "badAmount", "disconnect"):
-            self.events.clear()
-            with self.subTest(mode=mode), client() as pat:
-                self.page.evaluate("m => window.mode = m", mode)
-                result = pat.deposit(1000)
-                self.assertEqual(result["status"], "unknown")
-                self.assertIsNone(result["receipt_id"])
-                with self.assertRaises(ks.PatError):
-                    pat.deposit(1000)
-                with self.assertRaises(ks.PatError):
-                    pat.purchase(RID, [WIN])
-                self.assertEqual(self.events, ["next", "execute"])
