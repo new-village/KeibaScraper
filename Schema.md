@@ -51,11 +51,6 @@ yen per 100 yen bet. Weights are kg, distances are metres, durations are seconds
 - `PatClient.balance()` returns the displayed purchase limit in yen.
 - `history()` returns `list[PatReceipt]` for the current PAT betting day.
   The category is the displayed label. Receipt numbers are strings, including leading zeros.
-- `deposit(amount_yen)` requests a real transfer from the registered bank.
-  `PatDeposit.deposit_number` is the ordinal shown by PAT for the betting day.
-  `accepted` means PAT acknowledged the instruction and issued a `receipt_id`,
-  preserved as a string. Bank processing can still be pending. For `unknown`,
-  `receipt_id` is `None`. Check the official transfer history and do not retry.
 - `PatOrder(race_id, bets)` checks the ID format and selections offline. Inspect
   `order.race_id`, `order.bets` (a copy of the normalized list of `PatBet`) and
   `order.total_amount_yen`. Selection rules match odds. Stakes are in yen.
@@ -287,12 +282,3 @@ five inputs can change an ID. Keep the original history pairs when matching is a
 | `category` | `str` |
 | `receipt_number` | `str` |
 | `received_at` | `time` |
-
-## PatDeposit
-
-| Key | Python type |
-|---|---|
-| `amount_yen` | `int` |
-| `deposit_number` | `int` |
-| `status` | `Literal['accepted', 'unknown']` |
-| `receipt_id` | `str \| None` |

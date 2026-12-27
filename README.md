@@ -227,6 +227,8 @@ Entering the context logs in through a dedicated Chromium instance. Exiting atte
 
 ### 3. Submit a reviewed order
 
+**For security, fund your account yourself through JRA's official site before purchasing.** [PayPay deposits](https://www.jra.go.jp/dento/soku/paypay.html) require a smartphone. KeibaScraper cannot deposit funds. Check your purchase limit with `pat.balance()` before submitting an order.
+
 **`purchase()` places a real order without another prompt. Accepted purchases cannot be cancelled or changed.** This example only defines a function. Call it only after deciding to purchase, with an order for a race today or tomorrow in Japan.
 
 ```python
@@ -238,17 +240,13 @@ def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
 - In notebooks, create and submit the order in separate cells. A used `PatOrder` cannot be reused, even in another session. **Recreating the order creates a new purchase opportunity.** Each call to `pat.purchase(race_id, bets)` also creates and submits a fresh order.
 - Pass an optional timezone-aware `confirm_before` to check the deadline before and after loading the public entry and just before confirmation. The client limits the final click timeout. It cannot guarantee when JRA receives the order.
 - The client checks the 16-digit ID against the public entry and verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login failures and pre-confirmation mismatches raise `PatError`. A mismatch stops confirmation.
-- The result's `status` is `accepted` for a verified receipt number and details, `rejected` for explicit rejection of the entire order, or `unknown` for an uncertain outcome. **An `unknown` purchase may have succeeded. Check the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.** A partial cart or unverified acceptance blocks further purchases and deposits in the session.
-
-### Registered-bank deposits
-
-**`pat.deposit(1000)` requests a real 1,000 yen transfer.** The client supports no automatic deposits, Pay-easy deposits or withdrawals. Use multiples of 100 yen, up to 5,000 yen per session. Under [JRA's fee rules](https://www.jra.go.jp/faq/pop04/1_37.html), the screen must identify the first or second deposit of the day. Overnight deposits count toward the next betting day. An `accepted` instruction may still be processing at the bank. For `unknown`, check the transfer history (入出金履歴照会) without resubmitting.
+- The result's `status` is `accepted` for a verified receipt number and details, `rejected` for explicit rejection of the entire order, or `unknown` for an uncertain outcome. **An `unknown` purchase may have succeeded. Check the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.** A partial cart or unverified acceptance blocks further purchases in the session.
 
 ### Terms and authentication
 
-This client targets regular JRA desktop betting and registered-bank deposits for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps.
+This client targets regular JRA desktop betting for members aged 20 or older acting on their own behalf. Read the [即PAT agreement](https://www.jra.go.jp/dento/soku/pdf/yakujo_soku.pdf) and [restrictions](https://www.jra.go.jp/dento/soku/instructions/kinshi.html). Proxy betting, commercial use and sharing PAT data with third parties are prohibited. JRA does not guarantee orders placed through linked apps.
 
-The client keeps credentials and cookies out of persistent storage and separate from the public `Client`. It retains the PIN in memory for deposits during the session. Authentication and confirmation are never retried automatically. A `re-entry` message calls for checking the credential source and field mapping privately. Repeated PIN errors can [suspend access](https://www.jra.go.jp/faq/pop04/1_4.html). Disable debug output and keep credentials and traffic private. See [design and verification](./docs/architecture.md).
+The client keeps credentials and cookies out of persistent storage and separate from the public `Client`. It uses the PIN only at login. Authentication and confirmation are never retried automatically. A `re-entry` message calls for checking the credential source and field mapping privately. Repeated PIN errors can [suspend access](https://www.jra.go.jp/faq/pop04/1_4.html). Disable debug output and keep credentials and traffic private. See [design and verification](./docs/architecture.md).
 
 ## Requests and errors
 
