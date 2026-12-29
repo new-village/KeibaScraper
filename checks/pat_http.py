@@ -1,0 +1,206 @@
+"""Offline PAT data checks based on the desktop demo. No live URL or authentication."""
+
+import json
+import re
+from collections import Counter
+from collections.abc import Sequence
+from datetime import datetime, time
+
+import requests
+
+from keibascraper import BetType, PatBet, PatError, PatPurchase, PatReceipt
+from keibascraper.jra import race_key
+
+# IDs on the regular betting screen. Never derive these from Literal ordering.
+_MARKET: dict[BetType, str] = {
+    "win": "1",
+    "place": "2",
+    "bracket": "3",
+    "quinella": "4",
+    "wide": "5",
+    "exacta": "6",
+    "trio": "7",
+    "trifecta": "8",
+}
+_CATEGORY = {"0": "JRA", "1": "WIN5", "2": "海外"}
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError
+    return row
+
+
+def _body(response: requests.Response) -> bytes:
+    if response.status_code == 403:
+        raise PatError("PAT access denied")
+    if response.status_code != 200:
+        raise PatError("Unexpected PAT HTTP status")
+    return response.content
+
+
+def check_landing(response: requests.Response) -> None:
+    """Identify the INET-ID step, not login success. A 403 is not evidence of closure."""
+    body = _body(response)
+    if any("投票受付時間外".encode(enc) in body for enc in ("cp932", "utf-8")):
+        raise PatError("PAT is outside betting hours")
+    if b'name="inetid"' not in body.lower():
+        raise PatError("Unrecognized PAT landing page")
+
+
+def read(response: requests.Response) -> dict[str, object]:
+    """Decode the sample response, including an optional UTF-8 BOM. Never echo it."""
+    try:
+        data = json.loads(_body(response).decode("utf-8-sig"), object_pairs_hook=_unique)
+        if isinstance(data, dict) and data.get("erc") == "000":
+            return data
+    except (ValueError, RecursionError):
+        pass
+    raise PatError("Unverified PAT response")
+
+
+def _digits(value: object, size: int) -> str:
+    if not isinstance(value, str) or len(value) != size or not value.isascii() or not value.isdigit():
+        raise PatError("Invalid PAT numeric field")
+    return value
+
+
+def _clock(hhmm: str) -> time:
+    if int(hhmm[:2]) > 23 or int(hhmm[2:]) > 59:
+        raise PatError("Invalid PAT time")
+    return time(int(hhmm[:2]), int(hhmm[2:]))
+
+
+def limit_yen(data: dict[str, object]) -> int:
+    # Five digits for remaining lines, ten for 100-yen units and six for HHMMSS.
+    field = _digits(data.get("mzj"), 21)
+    _clock(field[15:19])
+    if int(field[19:]) > 59:
+        raise PatError("Invalid PAT time")
+    return int(field[5:15]) * 100
+
+
+def history(data: dict[str, object]) -> list[PatReceipt]:
+    count = int(_digits(data.get("ukn"), 4))
+    rows = data.get("ub")
+    if "ub" in data and rows is None and count == 0:
+        return []
+    if not isinstance(rows, list) or len(rows) != count:
+        raise PatError("PAT receipt count mismatch")
+    receipts = []
+    seen = set()
+    for raw in rows:
+        row = _digits(raw, 10)
+        number = row[:4]
+        category = _CATEGORY.get(row[9])
+        if not category or number in seen:
+            raise PatError("Ambiguous PAT receipt")
+        seen.add(number)
+        receipts.append(
+            PatReceipt(category=category, receipt_number=number, received_at=_clock(row[4:8]))
+        )
+    return receipts
+
+
+def racecard(data: dict[str, object]) -> dict[int, int]:
+    """Map horse numbers to frame numbers. This alone does not establish eligibility."""
+    rows = data.get("de")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 18:
+        raise PatError("Invalid PAT racecard")
+    frames = {}
+    for row in rows:
+        fields = row.split(",") if isinstance(row, str) else []
+        if len(fields) != 16:
+            raise PatError("Invalid PAT runner")
+        frame = int(_digits(fields[0], 1))
+        horse = int(_digits(fields[1], 2))
+        if not 1 <= frame <= 8 or not 1 <= horse <= 18 or horse in frames:
+            raise PatError("Invalid PAT runner")
+        frames[horse] = frame
+    return frames
+
+
+def _meeting(rid: str) -> str:
+    race_key(rid)
+    weekday = datetime.strptime(rid[:8], "%Y%m%d").isoweekday() % 7 + 1
+    return f"{int(rid[8:10]):X}{weekday}{rid[10:14]}"
+
+
+def check_guide(
+    data: dict[str, object], rid: str, frames: dict[int, int], bets: Sequence[PatBet] = ()
+) -> None:
+    """The demo omits the full date. A separate public entry check is still needed."""
+    meetings, races = data.get("mg"), data.get("jg")
+    if not isinstance(meetings, list) or not isinstance(races, list) or len(meetings) != len(races):
+        raise PatError("Invalid PAT meeting list")
+    key = _meeting(rid)
+    matches = [
+        r for m, r in zip(meetings, races) if isinstance(m, str) and len(m) == 10 and m[1:7] == key
+    ]
+    if len(matches) != 1 or not isinstance(matches[0], list):
+        raise PatError("Missing or ambiguous PAT meeting")
+    index = int(rid[14:]) - 1
+    race = matches[0][index] if index < len(matches[0]) else None
+    if not isinstance(race, str) or not re.fullmatch("[0-9]{7}[0-9A-F]{19}", race):
+        raise PatError("Missing PAT race")
+    _clock(race[:4])
+    if race[6] != "0" or not frames or set(frames) != set(range(1, int(race[4:6]) + 1)):
+        raise PatError("Race unavailable or inconsistent with card")
+
+    # The guide uses one bit per market and two bits per frame or runner.
+    markets = f"{int(race[7:9], 16):08b}"
+    stalls = f"{int(race[9:13], 16):016b}"
+    runners = f"{int(race[17:], 16):036b}"
+    active = {n for n in frames if runners[2 * n - 2 : 2 * n] == "11"}
+    available = Counter(frames[n] for n in active)
+    for bet in bets:
+        market, numbers = bet["bet_type"], bet["numbers"]
+        if markets[int(_MARKET[market]) - 1] != "1":
+            raise PatError("Market unavailable")
+        if market == "bracket":
+            for frame, needed in Counter(numbers).items():
+                if stalls[2 * frame - 2 : 2 * frame] != "11" or available[frame] < needed:
+                    raise PatError("Frame unavailable")
+        elif not active.issuperset(numbers):
+            raise PatError("Runner unavailable")
+
+
+def lines(order: PatPurchase) -> list[str]:
+    """Encode reviewed PatOrder rows, one regular selection per line, without transport padding."""
+    rid = order["race_id"]
+    meeting = _meeting(rid)
+    race = f"{meeting[0]}{int(rid[14:]):X}{meeting[1]}"
+    result = []
+    for i, bet in enumerate(order["bets"]):
+        # Three 18-bit selections, most significant bit first, then two reserved bits.
+        # The reviewed order already handles repeated frames and ordered markets.
+        mask = sum(1 << (56 - 18 * slot - number) for slot, number in enumerate(bet["numbers"]))
+        kind = _MARKET[bet["bet_type"]]
+        units = bet["amount_yen"] // 100
+        result.append(f"100{i:02X}{race}0{kind}{mask:014X}{units:04X}")
+    return result
+
+
+def check_cart(data: dict[str, object], order: PatPurchase) -> None:
+    if (
+        data.get("erc") != "000"
+        or data.get("nb") != lines(order)
+        or int(_digits(data.get("tot"), 12)) != order["total_amount_yen"]
+        or sum(b["amount_yen"] for b in order["bets"]) != order["total_amount_yen"]
+    ):
+        raise PatError("Unverified PAT cart")
+
+
+def accepted(data: dict[str, object], order: PatPurchase) -> str:
+    """Require the demo's complete regular-bet receipt. Never infer rejection from missing data."""
+    check_cart(data, order)
+    if (
+        int(_digits(data.get("sbn"), 5)) != len(order["bets"])
+        or not {"ss", "ch"}.issubset(data)
+        or data.get("ss") is not None
+        or data.get("ch") is not None
+    ):
+        raise PatError("Unverified PAT receipt")
+    _clock(_digits(data.get("rti"), 4))
+    return _digits(data.get("uk"), 4)

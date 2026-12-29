@@ -38,6 +38,8 @@ Automated tests use synthetic screens with external networking disabled. Before 
 
 `requests` manages cookies but does not run JavaScript. In the [official demo](https://jra.jp/IPAT_TAIKEN/index.html), JavaScript builds the initial login form. Sample receipt history is available as JSON. The browser generates the simulated regular betting response locally and the history stays unchanged. The demo alone cannot establish whether an HTTP client can authenticate, verify selections and stakes before submission, and identify an accepted order on the live service.
 
+[Offline developer checks](./../CONTRIBUTING.md#local-checks) use `requests` to read saved demo data and cross-check the purchase limit, receipt history, receipt details and racecard. Synthetic exchanges exercise order and receipt checks for regular betting across eight markets. The public `PatClient` does not call this code.
+
 ## Possible extensions
 
 - **MCP support**, if added, would be an optional module calling the Python API. Its default scope would be read-only, on-demand access to public data, with no order permissions. Python users would need neither an MCP server nor its dependencies.
