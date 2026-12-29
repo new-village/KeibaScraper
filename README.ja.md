@@ -200,10 +200,7 @@ print(order.race_id, order.bets, order.total_amount_yen)
 
 ### 2. 購入限度額と当日の受付一覧を照会する
 
-```bash
-python -m pip install "keibascraper[pat]>=4.3,<5"
-python -m playwright install chromium
-```
+この開発版では通常のインストールだけで `PatClient` を使えます。通信には `requests` を使用します。**本番の認証と照会は未検証です。本番の購入送信は無効です。** 体験版の実行方法は[開発手順](./CONTRIBUTING.md#pat-checks)にあります。
 
 4項目は呼び出し側で用意し、先頭のゼロを含めて半角の文字列で渡します。加入者番号は5か6から始まる数字8桁（55始まりを除く）、暗証番号とP-ARS番号は各数字4桁、INET-IDはI・Oを除く英数字8文字です。環境変数名はこの例での選択です。
 
@@ -223,24 +220,13 @@ with ks.PatClient(**credentials) as pat:
     receipts = pat.history()
 ```
 
-`with` で専用のChromiumにログインし、終了時はログアウトを試みてセッションを破棄します。1つのクライアントを同じスレッドで1回だけ使用します。Jupyterでも同じ同期APIを使えます。`balance()` は購入限度額（円）、`history()` は当日の受付区分・番号・時刻を返します。買い目の詳細は公式画面で確認してください。
+`with` で専用セッションを開始し、終了時にCookieとセッション情報を破棄します。各クライアントは同じスレッドで1回だけ使います。`balance()` は購入限度額（円）、`history()` は当日の受付区分・番号・時刻を返します。
 
-### 3. 確認した注文を送信する
+### 3. 注文処理の検証範囲
 
-**セキュリティ上の理由から、入金は必ず加入者本人がJRAの公式画面で事前に行ってください。** [PayPayでの入金](https://www.jra.go.jp/dento/soku/paypay.html)にはスマートフォンが必要です。KeibaScraperは入金を行いません。購入前に `pat.balance()` で購入限度額を確認してください。
+**本番の `purchase(order)` と `purchase(race_id, bets)` は通信前に `PatError` で停止します。** 体験版では発売状況、出馬表、買い目、金額、合計を照合し、模擬受付を検証できます。`confirm_before` にはタイムゾーン付きの期限を指定できます。受付結果を検証できない場合は `unknown` を返し、再送を防ぎます。実際の注文で成否が不明なときは、再送せず[公式の投票履歴](https://www.jra.go.jp/faq/pop04/1_5.html)を確認してください。
 
-**`purchase()` は追加の対話なしで実購入を確定します。成立後の取消・変更はできません。** 次の例は関数を定義するだけです。購入を決めたときだけ、当日か翌日（日本時間）のレースで作った注文を渡して関数を呼びます。
-
-```python
-def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
-    with ks.PatClient(**credentials) as pat:
-        return pat.purchase(order)
-```
-
-- ノートブックでは注文を作るセルと送信するセルを分けます。一度処理に使った `PatOrder` は、別セッションでも再使用できません。**注文を作り直すと別の注文になります。** `pat.purchase(race_id, bets)` も呼ぶたびに新規注文を作って送信します。
-- 任意の `confirm_before` にタイムゾーン付き日時を渡すと、公開出馬表の取得前後と確定直前に期限を検査し、最後のクリックの待ち時間を制限します。JRAへの到着時刻は保証できません。
-- 公開出馬表で16桁のIDを、PATで競馬場・曜日・レース番号、券種、組み合わせ、各金額、合計を照合します。引数の不備は `ValueError`、ログイン失敗や確定前の不一致は `PatError` です。照合に失敗した注文は確定しません。
-- 戻り値の `status` は受付番号と明細を確認できたら `accepted`、明示的な全件不受理なら `rejected`、成否不明なら `unknown` です。**`unknown` でも購入が成立している可能性があります。再送せず[公式の投票履歴](https://www.jra.go.jp/faq/pop04/1_5.html)を確認してください。** 入力途中の失敗や受付未確認の後は、同じセッションでの追加購入を停止します。
+**入金はセキュリティ上、加入者本人がJRAの公式画面で行ってください。** [PayPayでの入金](https://www.jra.go.jp/dento/soku/paypay.html)にはスマートフォンが必要です。KeibaScraperに入金機能はありません。
 
 ### 利用条件と認証
 

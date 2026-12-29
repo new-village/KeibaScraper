@@ -8,7 +8,7 @@ from pathlib import Path
 from keibascraper import PatError
 
 
-def login_once(verify: Callable[[], bool]) -> None:
+def login_once(verify: Callable[[], bool], *, preflight: Callable[[], None] | None = None) -> None:
     """Call once after checking availability. Only confirmed success clears failures."""
     import fcntl
 
@@ -29,6 +29,10 @@ def login_once(verify: Callable[[], bool]) -> None:
             if state.write(str(value).encode("ascii")) != 1:
                 raise PatError("Cannot save PAT login check state")
             os.fsync(state.fileno())
+
+        # Even the public check must stop after two failures. A closed site is not a failure.
+        if preflight is not None:
+            preflight()
 
         # Reserve before sending anything. A crash or ambiguous reply counts as a failure.
         failure = int(last) + 1

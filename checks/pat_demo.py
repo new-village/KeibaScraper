@@ -1,102 +1,231 @@
-"""Replay saved JRA demo files with requests. No network adapters or PAT credentials."""
+"""Run PatClient against the public PC demo or its saved files. No account or live POST."""
+
+from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
 
 import requests
 
-from checks import pat_http as pat
-from keibascraper import PatError
+import keibascraper as ks
+from keibascraper import _pat_data as data
+from keibascraper._pat_http import Desktop, MemberForm, landing
 
-ORIGIN = "https://pat.invalid/"
+DEMO = "https://jra.jp/IPAT_TAIKEN/"
+# The fixture gives meeting, day, weekday and race but no year. Never use this ID on JRA.
+RID = "2026122604030706"
+SAMPLES = {
+    "1003": "Information",
+    "3001": "ReceiptNum-day",
+    "3002": "BetRefer-0001-1",
+    "4002": "BasicRacecard",
+    "1004": "Guide-all",
+}
+BETS = [
+    ks.PatBet(bet_type="win", numbers=(1,), amount_yen=100),
+    ks.PatBet(bet_type="place", numbers=(18,), amount_yen=100),
+    ks.PatBet(bet_type="bracket", numbers=(8, 8), amount_yen=100),
+    ks.PatBet(bet_type="quinella", numbers=(1, 2), amount_yen=100),
+    ks.PatBet(bet_type="wide", numbers=(3, 4), amount_yen=100),
+    ks.PatBet(bet_type="exacta", numbers=(2, 1), amount_yen=100),
+    ks.PatBet(bet_type="trio", numbers=(1, 2, 3), amount_yen=100),
+    ks.PatBet(bet_type="trifecta", numbers=(18, 2, 1), amount_yen=100),
+]
 
 
-class Replay(requests.adapters.BaseAdapter):
-    """Handle prepared requests in memory. Never delegate to an HTTP adapter."""
+def _check(ok: bool) -> None:
+    if not ok:
+        raise ks.PatError("Unexpected desktop demo data")
 
-    def __init__(self, respond: Callable[[requests.PreparedRequest], bytes]) -> None:
-        self.respond = respond
 
-    def send(
-        self, request: requests.PreparedRequest, *args: object, **kwargs: object
+@contextmanager
+def saved(root: Path) -> Iterator[str]:
+    """Exercise requests over loopback. Serve only the demo assets used below."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            key = urlsplit(self.path).path.lstrip("/")
+            if not re.fullmatch(
+                r"s-pat/pw_0[18]0_i\.html|tmpl/080_\w+\.js|2017/(?:pw_modern_i\.html|"
+                r"tmpl/scripts_\d+\.js|data/Req[\w-]+\.json)",
+                key,
+            ):
+                self.send_error(404)
+                return
+            path = (root / key).resolve()
+            if not path.is_relative_to(root.resolve()) or not path.is_file():
+                self.send_error(404)
+                return
+            body = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+class Demo(Desktop):
+    can_submit = True
+    base: str
+    receipt: str
+    clock: str
+    reviewed: dict[str, object] | None = None
+    count = 0
+
+    def _request(
+        self, path: str, fields: dict[str, str] | None = None, *, api: bool = False
     ) -> requests.Response:
-        response = requests.Response()
-        response.request = request
-        response.status_code = 200
-        response._content = self.respond(request)
+        raise ks.PatError("Live transport disabled")
+
+    def get(self, path: str) -> requests.Response:
+        self.count += 1
+        response = self.http.get(self.base + path, timeout=10, allow_redirects=False)
+        if response.status_code != 200:
+            self.login_error = f"Demo HTTP {response.status_code}"
+            raise ks.PatError(self.login_error)
         return response
 
-    def close(self) -> None:
-        pass
-
-
-def offline(respond: Callable[[requests.PreparedRequest], bytes]) -> requests.Session:
-    session = requests.Session()
-    session.trust_env = False
-    session.adapters.clear()
-    session.mount(ORIGIN, Replay(respond))
-    return session
-
-
-def verify(root: Path) -> tuple[int, int]:
-    """Check a local copy of the desktop demo without printing any rows."""
-    files = {
-        ORIGIN + name: root / "2017/data" / f"Req{name}.json"
-        for name in ("Guide-all", "BasicRacecard", "ReceiptNum-day", "BetRefer-0001-1")
-    }
-
-    files.update(
-        {
-            ORIGIN + "first": root / "s-pat/pw_010_i.html",
-            ORIGIN + "member": root / "s-pat/pw_080_i.html",
-            ORIGIN + "app": root / "2017/pw_modern_i.html",
-        }
-    )
-
-    def load(req: requests.PreparedRequest) -> bytes:
-        if req.method != "GET" or req.url not in files:
-            raise PatError("Unexpected demo request")
-        return files[req.url].read_bytes()
-
-    with offline(load) as session:
-
-        def get(name: str) -> dict[str, object]:
-            return pat.read(session.get(ORIGIN + name, allow_redirects=False))
-
-        first = session.get(ORIGIN + "first")
-        pat.check_landing(first)
-        member = session.get(ORIGIN + "member").content.decode("cp932")
-        app = session.get(ORIGIN + "app").content
+    def login(self, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
+        # The demo's two forms navigate via GET. Never put even dummy credentials in a URL.
+        self.login_error = "Cannot read the public demo landing page"
+        first = self.get("s-pat/pw_010_i.html")
+        landing(first, "pw_080_i.html", "get")
+        self.login_error = "Cannot verify the demo member form"
+        member = self.get("s-pat/pw_080_i.html").content.decode("cp932")
+        form = MemberForm(member)
+        _check(form.target == "../2017/pw_modern_i.html" and form.hidden("uf") == "1")
+        scripts = [v[3:] for v in form.scripts if re.fullmatch(r"\.\./tmpl/080_\w+\.js", v)]
+        _check(len(scripts) == 1)
+        source = re.sub(rb"\s+", b"", self.get(scripts[0]).content)
+        _check(b"ReqModernFrame();return;" in source and b"document.FORM5.submit()" in source)
+        self.login_error = "Cannot verify the demo menu"
+        app = self.get("2017/pw_modern_i.html?uf=1").content.decode("utf-8")
+        assets = re.findall(r'src="(tmpl/scripts_\d+\.js)"', app)
+        _check("<ui-view>" in app and len(assets) == 1)
+        js = self.get("2017/" + assets[0]).content.decode("utf-8")
+        # Read only fixed demo receipt fields. No JS runtime, eval, or request to a payment URL.
+        result = re.search(r'\.uk="([0-9]{4})",\w+\.rti="([0-9]{4})"', js)
         if (
-            b"pw_080_i.html" not in first.content
-            or not all(
-                label in member for label in ("加入者番号", "暗証番号", "P-ARS", "pw_modern_i.html")
-            )
-            or b"<ui-view>" not in app
+            not result
+            or "function makeNbArray(" not in js
+            or ".ss=null" not in js
+            or ".ch=null" not in js
         ):
-            raise PatError("Unrecognized demo navigation")
+            raise ks.PatError("Unrecognized local demo receipt generator")
+        self.receipt, self.clock = result.groups()
+        self._verify_menu()
 
-        # A synthetic Saturday matching the demo's Niigata meeting, not an actual race date.
-        horses = pat.racecard(get("BasicRacecard"))
-        pat.check_guide(get("Guide-all"), "2026122604030706", horses)
-        day = get("ReceiptNum-day")
-        receipts = pat.history(day)
-        detail = get("BetRefer-0001-1")
-        if pat.limit_yen(day) != pat.limit_yen(detail):
-            raise PatError("Inconsistent demo purchase limits")
-        if not any(
-            r["category"] == "JRA"
-            and r["receipt_number"] == detail.get("uk")
-            and r["received_at"].strftime("%H%M") == detail.get("rti")
-            for r in receipts
-        ):
-            raise PatError("Receipt not in demo history")
-        return len(horses), len(receipts)
+    def query(self, operation: str, **params: str) -> dict[str, object]:
+        if operation == "3003":
+            # The saved demo exposes the same limit in the day's receipt summary.
+            operation = "3001"
+            params = {"reqk": "1"}
+        expected = {
+            "3001": {"reqk": "1"},
+            "3002": {"uk": "0001", "reqk": "1"},
+            "1004": {"reqc": "0"},
+            "4002": {"tr": "A06"},
+        }
+        _check(params == expected.get(operation, {}))
+        return data.read(self.get("2017/data/Req" + SAMPLES[operation] + ".json"))
+
+    def check_entry(self, rid: str) -> None:
+        _check(rid == RID)
+
+    def review(self, cart: dict[str, object]) -> dict[str, object]:
+        self.reviewed = cart
+        return cart
+
+    def submit(self, cart: dict[str, object], timeout: int | None) -> dict[str, object]:
+        # Equivalent to the demo's local success path for regular single selections.
+        _check(self.reviewed == {"erc": "000", **cart})
+        self.reviewed = None
+        rows = cart["nb"]
+        if not isinstance(rows, list):
+            raise ks.PatError("Missing demo rows")
+        return dict(
+            cart,
+            erc="000",
+            uk=self.receipt,
+            rti=self.clock,
+            sbn=str(len(rows)).zfill(5),
+            ss=None,
+            ch=None,
+        )
+
+
+class DemoClient(ks.PatClient):
+    """Developer-only fixture. All public operations are inherited unchanged."""
+
+    def __init__(self, base: str):
+        _check(base == DEMO or bool(re.fullmatch(r"http://127\.0\.0\.1:\d+/", base)))
+        super().__init__(subscriber_id="5" + "0" * 7, pin="0" * 4, pars_number="0" * 4, inet_id="X" * 8)
+        self.base = base
+
+    def _connect(self) -> Demo:
+        self.demo = Demo(self._stack)
+        self.demo.base = self.base
+        if self.base != DEMO:
+            self.demo.http.proxies.clear()
+        return self.demo
+
+
+def verify(base: str) -> None:
+    with DemoClient(base) as pat:
+        limit, history = pat.balance(), pat.history()
+        detail = pat.demo.query("3002", uk="0001", reqk="1")
+        _check(limit == data.limit_yen(detail))
+        _check(
+            any(
+                row["category"] == "JRA"
+                and row["receipt_number"] == detail.get("uk")
+                and row["received_at"].strftime("%H%M") == detail.get("rti")
+                for row in history
+            )
+        )
+        before = pat.demo.count
+        results = [pat.purchase(ks.PatOrder(RID, BETS)), pat.purchase(RID, [BETS[0]])]
+        _check(
+            all(r["status"] == "accepted" and r["receipt_number"] == pat.demo.receipt for r in results)
+        )
+        _check([r["total_amount_yen"] for r in results] == [800, 100])
+        _check(pat.demo.count == before + 4)  # Only guide and card for each order.
+        _check(pat.balance() == limit and pat.history() == history)
+    _check(not pat.demo.http.cookies and pat._credentials is None)
+    print(
+        f"Demo OK. {pat.demo.count} GETs, 0 POSTs, {limit} yen, {len(history)} receipts, matching detail."
+    )
+    print("Both purchase signatures passed. Eight markets, simulated receipts only, unchanged history.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="Local desktop demo root containing s-pat and 2017")
-    horses, receipts = verify(parser.parse_args().directory)
-    print(f"Demo OK: {horses} runners, {receipts} receipts, matching receipt detail and purchase limit.")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--online", action="store_true", help="GET public demo files only")
+    inputs.add_argument("directory", nargs="?", type=Path, help="Saved desktop demo root")
+    args = parser.parse_args()
+    try:
+        if args.online:
+            verify(DEMO)
+        else:
+            with saved(args.directory) as address:
+                verify(address)
+    except ks.PatError as error:
+        raise SystemExit(str(error)) from None

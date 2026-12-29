@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from threading import get_ident
 from typing import TypeVar, overload
 
-from . import jra
-from ._pat_browser import PatPage
+from ._pat_http import Desktop
 from ._pat_order import PatOrder
-from .client import Client
 from .errors import PatError
 from .records import PatBet, PatPurchase, PatReceipt
 
@@ -29,28 +25,9 @@ def _timeout(deadline: datetime | None) -> int | None:
     if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
         raise ValueError("Expected an aware confirmation deadline")
     remaining = int((deadline - _now()).total_seconds() * 1000)
-    if remaining <= 0:  # Zero disables Playwright's timeout.
+    if remaining <= 0:
         raise PatError("Confirmation deadline passed")
     return min(remaining, 10_000)
-
-
-def _notebook_worker() -> ThreadPoolExecutor | None:
-    # Sync Playwright cannot run on a thread that already runs asyncio.
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return None
-    return ThreadPoolExecutor(max_workers=1)
-
-
-def _check_entry(rid: str) -> None:
-    # PAT labels identify only a venue, weekday and race. JRA's public entry
-    # header independently checks the full date, meeting, day and race number.
-    day = datetime.strptime(rid[:8], "%Y%m%d").date()
-    if (day - jra.today()).days not in (0, 1):
-        raise PatError("Expected today's or tomorrow's JRA race (JST)")
-    with Client(retries=0) as public:
-        public.load("entry", rid)
 
 
 _T = TypeVar("_T")
@@ -58,7 +35,7 @@ _PatClient = TypeVar("_PatClient", bound="PatClient")
 
 
 class PatClient:
-    """Use once in a with block. A purchase is a real, irreversible submission."""
+    """Use once in a with block. This development build disables live purchases."""
 
     def __init__(self, *, subscriber_id: str, pin: str, pars_number: str, inet_id: str) -> None:
         values = (subscriber_id, pin, pars_number, inet_id)
@@ -68,27 +45,24 @@ class PatClient:
             raise ValueError("Invalid PAT credential format")
         self._credentials: tuple[str, str, str, str] | None = values
         self._stack = ExitStack()
-        self._page: PatPage | None = None
+        self._page: Desktop | None = None
         self._owner = get_ident()
-        self._worker: ThreadPoolExecutor | None = None
         self._blocked = False
 
     def __getstate__(self) -> None:
         raise TypeError("PAT clients cannot be serialized")
 
-    def _run(self, action: Callable[[], _T], error: str | None = None) -> _T:
-        # Keep browser calls, including startup and shutdown, on one thread.
-        try:
-            if self._worker:
-                return self._worker.submit(action).result()
+    @staticmethod
+    def _run(action: Callable[[], _T], error: str) -> _T:
+        # Discard exception chains, which may include HTTP requests.
+        with suppress(Exception):
             return action()
-        except Exception:
-            if error is None:
-                raise
-        # Never chain a browser exception. It can include form values.
         raise PatError(error)
 
-    def _login(self, page: PatPage) -> None:
+    def _connect(self) -> Desktop:
+        return Desktop(self._stack)
+
+    def _login(self, page: Desktop) -> None:
         if self._credentials is None:
             raise PatError("Missing PAT credentials")
         with suppress(Exception):
@@ -101,12 +75,8 @@ class PatClient:
             raise PatError("Use a new PatClient for each session")
         self._owner = get_ident()
         try:
-            self._worker = _notebook_worker()
-            page = self._run(
-                lambda: PatPage(self._stack),
-                "Cannot start PAT browser. Disable debugging and install keibascraper[pat] and Chromium",
-            )
-            self._run(lambda: self._login(page))
+            page = self._run(self._connect, "Cannot start PAT session. Disable debug logging")
+            self._login(page)
             self._stack.callback(page.logout)
             self._page = page
             return self
@@ -120,18 +90,15 @@ class PatClient:
         self.close()
 
     def close(self) -> None:
-        """Attempt logout, always discard the isolated browser session."""
+        """Attempt logout, always discard the isolated HTTP session."""
         if self._page and self._owner != get_ident():
             raise PatError("Close PatClient on the thread that opened it")
         self._credentials = self._page = None
         # ExitStack runs every cleanup even if logout fails.
         with suppress(Exception):
-            self._run(self._stack.close)
-        if self._worker:
-            self._worker.shutdown()
-            self._worker = None
+            self._stack.close()
 
-    def _active(self) -> PatPage:
+    def _active(self) -> Desktop:
         if not self._page or self._owner != get_ident():
             raise PatError("Use PatClient inside its with block on the same thread")
         return self._page
@@ -163,6 +130,8 @@ class PatClient:
     ) -> PatPurchase:
         """Submit a reviewed order or a new race and bet list. Never retry an unknown result."""
         page = self._active()
+        if not page.can_submit:
+            raise PatError("Live PAT purchases are disabled in this build")
         if self._blocked:
             raise PatError("Purchases disabled for this session. Check PAT history")
         _timeout(confirm_before)
@@ -174,7 +143,8 @@ class PatClient:
             raise ValueError("Pass a PatOrder or a race_id and a list of bets")
         order = draft._claim()
         self._run(
-            lambda: _check_entry(order["race_id"]), "Cannot verify the current JRA entry for this race"
+            lambda: page.check_entry(order["race_id"]),
+            "Cannot verify the current JRA entry for this race",
         )
         _timeout(confirm_before)
         # An incomplete cart or an uncertain receipt blocks further purchases.
@@ -184,15 +154,11 @@ class PatClient:
             "PAT order could not be verified. Purchase was not confirmed",
         )
 
-        def submit() -> None:
-            # An expired deadline is a known stop. Once the click starts any
-            # exception leaves the result unknown, even a Playwright timeout.
-            timeout = _timeout(confirm_before)
-            with suppress(Exception):
-                receipt = page.confirm(order, timeout=timeout)
-                order["receipt_number"] = receipt
-                order["status"] = "rejected" if receipt is None else "accepted"
-                self._blocked = receipt is None
-
-        self._run(submit)
+        timeout = _timeout(confirm_before)
+        # After submission starts an incomplete reply leaves the outcome unknown.
+        with suppress(Exception):
+            receipt = page.confirm(order, timeout=timeout)
+            order["receipt_number"] = receipt
+            order["status"] = "rejected" if receipt is None else "accepted"
+            self._blocked = receipt is None
         return order

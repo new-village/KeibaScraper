@@ -1,4 +1,4 @@
-"""Offline PAT data checks based on the desktop demo. No live URL or authentication."""
+"""Decode desktop PAT account and meeting data and validate regular orders."""
 
 import json
 import re
@@ -8,8 +8,9 @@ from datetime import datetime, time
 
 import requests
 
-from keibascraper import BetType, PatBet, PatError, PatPurchase, PatReceipt
-from keibascraper.jra import race_key
+from .errors import PatError
+from .jra import race_key
+from .records import BetType, PatBet, PatPurchase, PatReceipt
 
 # IDs on the regular betting screen. Never derive these from Literal ordering.
 _MARKET: dict[BetType, str] = {
@@ -45,7 +46,7 @@ def check_landing(response: requests.Response) -> None:
     body = _body(response)
     if any("投票受付時間外".encode(enc) in body for enc in ("cp932", "utf-8")):
         raise PatError("PAT is outside betting hours")
-    if b'name="inetid"' not in body.lower():
+    if not re.search(rb"""name\s*=\s*["']inetid["']""", body, re.IGNORECASE):
         raise PatError("Unrecognized PAT landing page")
 
 
@@ -127,25 +128,39 @@ def _meeting(rid: str) -> str:
     return f"{int(rid[8:10]):X}{weekday}{rid[10:14]}"
 
 
-def check_guide(
-    data: dict[str, object], rid: str, frames: dict[int, int], bets: Sequence[PatBet] = ()
-) -> None:
+def _race(data: dict[str, object], rid: str) -> tuple[str, str]:
     """The demo omits the full date. A separate public entry check is still needed."""
     meetings, races = data.get("mg"), data.get("jg")
     if not isinstance(meetings, list) or not isinstance(races, list) or len(meetings) != len(races):
         raise PatError("Invalid PAT meeting list")
     key = _meeting(rid)
     matches = [
-        r for m, r in zip(meetings, races) if isinstance(m, str) and len(m) == 10 and m[1:7] == key
+        (m[0], r)
+        for m, r in zip(meetings, races)
+        if isinstance(m, str) and len(m) == 10 and m[1:7] == key
     ]
-    if len(matches) != 1 or not isinstance(matches[0], list):
+    if len(matches) != 1 or not isinstance(matches[0][1], list):
         raise PatError("Missing or ambiguous PAT meeting")
     index = int(rid[14:]) - 1
-    race = matches[0][index] if index < len(matches[0]) else None
+    code, group = matches[0]
+    race = group[index] if index < len(group) else None
     if not isinstance(race, str) or not re.fullmatch("[0-9]{7}[0-9A-F]{19}", race):
         raise PatError("Missing PAT race")
     _clock(race[:4])
-    if race[6] != "0" or not frames or set(frames) != set(range(1, int(race[4:6]) + 1)):
+    if race[6] != "0" or not re.fullmatch("[A-Z]", code):
+        raise PatError("Race unavailable")
+    return code, race
+
+
+def card_key(data: dict[str, object], rid: str) -> str:
+    return _race(data, rid)[0] + rid[14:]
+
+
+def check_guide(
+    data: dict[str, object], rid: str, frames: dict[int, int], bets: Sequence[PatBet] = ()
+) -> None:
+    _, race = _race(data, rid)
+    if not frames or set(frames) != set(range(1, int(race[4:6]) + 1)):
         raise PatError("Race unavailable or inconsistent with card")
 
     # The guide uses one bit per market and two bits per frame or runner.
@@ -183,13 +198,38 @@ def lines(order: PatPurchase) -> list[str]:
 
 
 def check_cart(data: dict[str, object], order: PatPurchase) -> None:
+    rows = data.get("nb")
     if (
         data.get("erc") != "000"
-        or data.get("nb") != lines(order)
+        or not isinstance(rows, list)
+        or len(rows) != len(order["bets"])
         or int(_digits(data.get("tot"), 12)) != order["total_amount_yen"]
         or sum(b["amount_yen"] for b in order["bets"]) != order["total_amount_yen"]
     ):
         raise PatError("Unverified PAT cart")
+    # Read back each slot independently of the encoder. Check the reserved bits too.
+    rid = order["race_id"]
+    weekday = (datetime.strptime(rid[:8], "%Y%m%d").weekday() + 1) % 7 + 1
+    for index, (row, bet) in enumerate(zip(rows, order["bets"])):
+        if not isinstance(row, str) or not re.fullmatch(r"100[0-9A-F]{5}0[1-8][0-9A-F]{18}", row):
+            raise PatError("Invalid PAT row")
+        bits = f"{int(row[10:24], 16):056b}"
+        slots = tuple(int(bits[i : i + 18], 2) for i in (0, 18, 36))
+        numbers = bet["numbers"]
+        if (
+            int(row[3:5], 16) != index
+            or int(row[5], 16) != int(rid[8:10])
+            or int(row[6], 16) != int(rid[14:])
+            or int(row[7], 16) != weekday
+            or row[9] != _MARKET[bet["bet_type"]]
+            or int(row[24:], 16) * 100 != bet["amount_yen"]
+            or bits[54:] != "00"
+            or any(
+                slot != (2 ** (18 - numbers[i]) if i < len(numbers) else 0)
+                for i, slot in enumerate(slots)
+            )
+        ):
+            raise PatError("PAT order mismatch")
 
 
 def accepted(data: dict[str, object], order: PatPurchase) -> str:
