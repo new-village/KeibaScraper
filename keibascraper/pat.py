@@ -11,7 +11,7 @@ from typing import TypeVar, overload
 
 from ._pat_http import Desktop
 from ._pat_order import PatOrder
-from .errors import PatError
+from .errors import PatClosedError, PatError
 from .records import PatBet, PatPurchase, PatReceipt
 
 
@@ -53,22 +53,26 @@ class PatClient:
         raise TypeError("PAT clients cannot be serialized")
 
     @staticmethod
-    def _run(action: Callable[[], _T], error: str) -> _T:
-        # Discard exception chains, which may include HTTP requests.
-        with suppress(Exception):
+    def _run(action: Callable[[], _T], error: str | Callable[[], str]) -> _T:
+        try:
             return action()
-        raise PatError(error)
+        except PatClosedError:
+            failure: PatError = PatClosedError()
+        except Exception:  # noqa: BLE001 - never expose HTTP exceptions or credentials
+            failure = PatError(error() if callable(error) else error)
+        # Raise outside the handler so the original traceback is not chained.
+        raise failure
 
     def _connect(self) -> Desktop:
         return Desktop(self._stack)
 
     def _login(self, page: Desktop) -> None:
-        if self._credentials is None:
-            raise PatError("Missing PAT credentials")
-        with suppress(Exception):
+        def login() -> None:
+            if self._credentials is None:
+                raise PatError("Missing PAT credentials")
             page.login(*self._credentials)
-            return
-        raise PatError(page.login_error)
+
+        self._run(login, lambda: page.login_error)
 
     def __enter__(self: _PatClient) -> _PatClient:  # noqa: PYI019 (Python 3.10)
         if self._credentials is None:

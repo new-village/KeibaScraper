@@ -8,7 +8,7 @@ from datetime import datetime, time
 
 import requests
 
-from .errors import PatError
+from .errors import PatClosedError, PatError
 from .jra import race_key
 from .records import BetType, PatBet, PatPurchase, PatReceipt
 
@@ -41,11 +41,16 @@ def _body(response: requests.Response) -> bytes:
     return response.content
 
 
-def check_landing(response: requests.Response) -> None:
-    """Identify the INET-ID step, not login success. A 403 is not evidence of closure."""
-    body = _body(response)
+def check_hours(body: bytes) -> None:
+    """Only an explicit notice is evidence of closure."""
     if any("投票受付時間外".encode(enc) in body for enc in ("euc_jp", "cp932", "utf-8")):
-        raise PatError("PAT is outside betting hours")
+        raise PatClosedError()
+
+
+def check_landing(response: requests.Response) -> None:
+    """Identify the INET-ID step, not login success."""
+    body = _body(response)
+    check_hours(body)
     if not re.search(rb"""name\s*=\s*["']inetid["']""", body, re.IGNORECASE):
         raise PatError("Unrecognized PAT landing page")
 

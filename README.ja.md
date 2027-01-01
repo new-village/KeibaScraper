@@ -215,10 +215,15 @@ credentials = {
     "pars_number": os.environ["PAT_PARS_NUMBER"],
     "inet_id": os.environ["PAT_INET_ID"],
 }
-with ks.PatClient(**credentials) as pat:
-    limit_yen = pat.balance()
-    receipts = pat.history()
+try:
+    with ks.PatClient(**credentials) as pat:
+        limit_yen = pat.balance()
+        receipts = pat.history()
+except ks.PatClosedError as exc:
+    print(exc)
 ```
+
+JRAが受付時間外と明示した場合は `ks.PatClosedError` が発生します。`ks.PatError` のサブクラスなので、既存の `except ks.PatError` でも捕捉できます。HTTP 403や認証失敗は通常の `ks.PatError` です。
 
 `with` で専用セッションを開始し、終了時にCookieとセッション情報を破棄します。各クライアントは同じスレッドで1回だけ使います。`balance()` は購入限度額（円）、`history()` は当日の受付区分・番号・時刻を返します。
 

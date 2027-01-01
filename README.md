@@ -215,10 +215,15 @@ credentials = {
     "pars_number": os.environ["PAT_PARS_NUMBER"],
     "inet_id": os.environ["PAT_INET_ID"],
 }
-with ks.PatClient(**credentials) as pat:
-    limit_yen = pat.balance()
-    receipts = pat.history()
+try:
+    with ks.PatClient(**credentials) as pat:
+        limit_yen = pat.balance()
+        receipts = pat.history()
+except ks.PatClosedError as exc:
+    print(exc)
 ```
+
+An explicit notice that betting is closed raises `ks.PatClosedError`. It inherits from `ks.PatError`, so existing `except ks.PatError` handlers still catch it. HTTP 403 and authentication failures raise `ks.PatError`.
 
 The context creates a private session and clears cookies and session state on exit. Use each instance once on a single thread. `balance()` returns the purchase limit in yen. `history()` lists receipt categories, numbers and times for the current betting day.
 

@@ -56,6 +56,8 @@ def pat_api(
     race_id: str,
     deadline: datetime | None = None,
 ) -> None:
+    closed: ks.PatError = ks.PatClosedError()
+    assert_type(closed, ks.PatError)
     with ks.PatClient(
         subscriber_id=subscriber_id, pin=pin, pars_number=pars_number, inet_id=inet_id
     ) as pat:

@@ -147,6 +147,11 @@ class Desktop:
         if response.status_code == 403:
             raise PatError("PAT access denied")
         _require(response.status_code == 200 and response.url == url)
+        # When the site closes mid-session it can return a notice in place of the expected page.
+        if path in (_MEMBER, _MENU):
+            body = response.content.removeprefix(b"\xef\xbb\xbf").lstrip()
+            if not body.startswith((b"{", b"[")):
+                data.check_hours(body)
         return response
 
     def preflight(self) -> None:

@@ -41,11 +41,12 @@ class DataTests(unittest.TestCase):
         pat.check_landing(response)
         for encoding in ("euc_jp", "cp932", "utf-8"):
             response._content = "ただいまの時間は投票受付時間外です。".encode(encoding)
-            with self.assertRaisesRegex(ks.PatError, "outside"):
+            with self.assertRaisesRegex(ks.PatClosedError, "outside"):
                 pat.check_landing(response)
         response.status_code = 403
-        with self.assertRaisesRegex(ks.PatError, "denied"):
+        with self.assertRaisesRegex(ks.PatError, "denied") as denied:
             pat.check_landing(response)
+        self.assertNotIsInstance(denied.exception, ks.PatClosedError)
         response.status_code = 200
         response._content = b""
         with self.assertRaisesRegex(ks.PatError, "Unrecognized"):
@@ -328,10 +329,32 @@ class HttpFlowTests(unittest.TestCase):
         notice = "ただいまの時間は投票受付時間外です。".encode("euc_jp")
         self.served["first"] = b"<div>" + notice + b"</div>" + LANDING
         obj = client()
-        with self.assertRaisesRegex(ks.PatError, "outside betting hours"), obj:
+        with self.assertRaisesRegex(ks.PatClosedError, "outside betting hours") as caught, obj:
             self.fail("No login when closed")
+        self.assertIsInstance(caught.exception, ks.PatError)
+        self.assertIsNone(caught.exception.__context__)
         self.assertEqual(self.events, ["first"])
         self.assertIsNone(obj._credentials)
+
+    def test_closed_after_landing_or_during_account_query(self):
+        notice = "<html>ただいまの時間は投票受付時間外です。</html>".encode("euc_jp")
+        for stage in ("member", "1001", "1002", "3003", "3001"):
+            body = "投票受付時間外".encode("utf-8-sig") if stage == "3001" else notice
+            with self.subTest(stage=stage), patch.dict(self.served, {stage: body}):
+                self.events.clear()
+                with self.assertRaises(ks.PatError) as caught, client() as session:
+                    session.history()
+                self.assertIsInstance(caught.exception, ks.PatClosedError)
+                self.assertIsNone(caught.exception.__context__)
+                self.assertEqual(self.events[-1], stage)
+                self.assertEqual(self.events.count(stage), 1)
+
+    def test_json_instructions_are_not_a_closed_notice(self):
+        self.served["3001"] = json.dumps(
+            dict(DAY, u="A" * 12, note="投票受付時間外のご案内"), ensure_ascii=False
+        ).encode()
+        with client() as session:
+            self.assertEqual(len(session.history()), 1)
 
     def test_auth_stops_at_unknown_or_failed_stage(self):
         for name, replacement in (
@@ -358,6 +381,7 @@ class HttpFlowTests(unittest.TestCase):
                 self.events.clear()
                 with self.assertRaises(ks.PatError) as e, client():
                     self.fail("Login must stop")
+                self.assertNotIsInstance(e.exception, ks.PatClosedError)
                 self.assertIsNone(e.exception.__context__)
                 self.assertNotIn("private", str(e.exception))
                 self.assertEqual(self.events[-1], name)
