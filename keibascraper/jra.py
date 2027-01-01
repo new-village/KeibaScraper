@@ -86,6 +86,22 @@ def header(doc: Tag, rid: str) -> Tag:
     return node
 
 
+def _schedule_only(doc: Tag) -> bool:
+    """Between meetings JRA sometimes shows only the publication timetable."""
+    main = doc.select_one("#contentsBody > #main")
+    if not main or len(main.find_all(recursive=False)) != 2:
+        return False
+    return (
+        text(main, ":scope > .contents_header > h2") == "今週の出馬表"
+        and text(main, ":scope > #schedule_list .block_header h2") == "出馬表掲載スケジュール"
+        and any(
+            text(row, ".cap") and "出馬表" in text(row, ".txt")
+            for row in main.select("#schedule_list > ul.schedule > li")
+        )
+        and not main.select_one("table, form, [onclick], a:not([href^='/faq/'])")
+    )
+
+
 def meetings(doc: Tag, kind: str, target: date) -> dict[str, str]:
     if kind == "s":
         label = f"{target.year}年{target.month}月"
@@ -101,6 +117,8 @@ def meetings(doc: Tag, kind: str, target: date) -> dict[str, str]:
             raise ParseError("Invalid meeting link")
         found[token[5] + token[2] + token[4]] = token[0]
     if not found:
+        if kind == "d" and _schedule_only(doc):
+            return {}
         area = doc.select_one("#past_result" if kind == "s" else "#contentsBody") or doc
         if not re.search(
             r"開催(?:予定)?(?:は|が)ありません|出馬表(?:は|が)(?:まだ)?(?:未掲載|発表されていません|掲載されていません|ありません)",
