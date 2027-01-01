@@ -28,3 +28,10 @@ class CacheError(KeibaScraperError):
 
 class PatError(KeibaScraperError):
     """The PAT session failed or a transaction stopped before confirmation."""
+
+
+class PatClosedError(PatError):
+    """JRA explicitly reports that PAT is outside betting hours."""
+
+    def __init__(self, message: str = "PAT is outside betting hours") -> None:
+        super().__init__(message)

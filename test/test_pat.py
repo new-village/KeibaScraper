@@ -1,4 +1,4 @@
-"""No real credentials or PAT traffic. Only the fake screen can receive a submission."""
+"""No real credentials or PAT traffic. Only the simulator can receive a submission."""
 
 import asyncio
 import pickle
@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import keibascraper as ks
-from keibascraper._pat_browser import _browser, _integer
+from keibascraper._pat_http import Desktop
 
 RID = "2025060105021211"
 WIN = ks.PatBet(bet_type="win", numbers=(3,), amount_yen=100)
@@ -17,7 +17,7 @@ PAIR = ks.PatBet(bet_type="quinella", numbers=(6, 3), amount_yen=200)
 
 
 def client(**overrides):
-    # Synthetic values used only with the fake browser or an offline .invalid origin.
+    # Synthetic values used only with the offline HTTP simulator.
     values = {
         "subscriber_id": "5" + "0" * 7,
         "pin": "0" * 4,
@@ -31,8 +31,10 @@ class PatTests(unittest.TestCase):
     def setUp(self):
         self.enter_patch("keibascraper.jra.today", return_value=date(2025, 6, 1))
         self.entry = self.enter_patch("keibascraper.client.Client.load")
-        self.browser = self.enter_patch("keibascraper.pat.PatPage", autospec=True)
-        self.ui = self.browser.return_value
+        self.transport = self.enter_patch("keibascraper.pat.Desktop", autospec=True)
+        self.ui = self.transport.return_value
+        self.ui.can_submit = True
+        self.ui.check_entry.side_effect = lambda rid: Desktop.check_entry(self.ui, rid)
 
     def enter_patch(self, *args, **kwargs):
         mock = patch(*args, **kwargs)
@@ -51,7 +53,7 @@ class PatTests(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 client(**{key: val})
-        self.browser.assert_not_called()
+        self.transport.assert_not_called()
         obj = client()
         self.assertNotIn("X" * 8, repr(obj))
         with self.assertRaises(TypeError):
@@ -73,8 +75,8 @@ class PatTests(unittest.TestCase):
             obj.__enter__()
 
     def test_cleanup_and_no_error_details(self):
-        for call in [self.browser, self.ui.login, self.ui.balance, self.ui.history, self.ui.prepare]:
-            self.browser.reset_mock(side_effect=True)
+        for call in [self.transport, self.ui.login, self.ui.balance, self.ui.history, self.ui.prepare]:
+            self.transport.reset_mock(side_effect=True)
             self.ui.reset_mock(side_effect=True)
             call.side_effect = RuntimeError("sensitive data")
             obj = client()
@@ -123,7 +125,7 @@ class PatTests(unittest.TestCase):
         bets.clear()
         order.bets[0]["amount_yen"] = 900
         self.assertEqual(order.bets[0], WIN)
-        self.browser.assert_not_called()
+        self.transport.assert_not_called()
         self.entry.assert_not_called()
         self.ui.confirm.return_value = "0004"
         with client() as session:
@@ -149,7 +151,7 @@ class PatTests(unittest.TestCase):
             another.purchase(order)
         self.ui.confirm.assert_called_once()
 
-    def test_notebook_failure_closes_worker_and_redacts_details(self):
+    def test_notebook_failure_redacts_details(self):
         self.ui.login.side_effect = RuntimeError("private login details")
         self.ui.login_error = "login failed"
 
@@ -158,7 +160,6 @@ class PatTests(unittest.TestCase):
             with self.assertRaisesRegex(ks.PatError, "^login failed$") as error, obj:
                 self.fail("Unexpected login")
             self.assertIsNone(error.exception.__context__)
-            self.assertIsNone(obj._worker)
             self.assertIsNone(obj._credentials)
 
         asyncio.run(run())
@@ -258,11 +259,11 @@ class PatTests(unittest.TestCase):
 
     def test_debug_logging_disabled(self):
         with (
-            patch.dict("os.environ", DEBUGP=""),
-            self.assertRaisesRegex(RuntimeError, "debug"),
+            patch("http.client.HTTPConnection.debuglevel", 1),
+            self.assertRaises(ks.PatError),
             ExitStack() as stack,
         ):
-            _browser(stack)
+            Desktop(stack)
 
     def test_markets(self):
         for kind, nums in (
@@ -298,11 +299,6 @@ class PatTests(unittest.TestCase):
                     session.purchase(RID, [WIN])
         self.ui.prepare.assert_called_once()
         self.ui.confirm.assert_not_called()
-
-    def test_malformed_amounts(self):
-        for text in ["円", "1,23円", "100.00円", "△100円", "100万円"]:
-            with self.assertRaises(ValueError):
-                _integer(text, "円")
 
     def test_no_deposit_api(self):
         self.assertFalse(hasattr(ks, "PatDeposit"))

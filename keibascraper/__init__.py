@@ -8,6 +8,7 @@ from .errors import (
     FetchError,
     KeibaScraperError,
     ParseError,
+    PatClosedError,
     PatError,
 )
 from .pat import PatClient
@@ -48,6 +49,7 @@ __all__ = [
     "ParseError",
     "PatBet",
     "PatClient",
+    "PatClosedError",
     "PatError",
     "PatOrder",
     "PatPurchase",

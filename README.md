@@ -200,10 +200,7 @@ All eight markets use the same `bet_type` and `numbers` as odds. Bracket bets us
 
 ### 2. Read the purchase limit and today's receipts
 
-```bash
-python -m pip install "keibascraper[pat]>=4.3,<5"
-python -m playwright install chromium
-```
+This development build includes a `requests`-based `PatClient` in the base installation. **Live authentication and account queries await verification. Live purchases are disabled.** See [developer checks](./CONTRIBUTING.md#pat-checks) to run the demo.
 
 Supply the four values as ASCII strings to preserve leading zeros. The subscriber ID is eight digits starting with 5 or 6, excluding 55. The PIN and P-ARS number each contain four digits. The INET-ID is eight alphanumeric characters excluding I and O. The environment variable names below are examples chosen by the caller.
 
@@ -218,29 +215,23 @@ credentials = {
     "pars_number": os.environ["PAT_PARS_NUMBER"],
     "inet_id": os.environ["PAT_INET_ID"],
 }
-with ks.PatClient(**credentials) as pat:
-    limit_yen = pat.balance()
-    receipts = pat.history()
-```
-
-Entering the context logs in through a dedicated Chromium instance. Exiting attempts logout and discards the session. Use each instance once on a single thread. Jupyter uses the same synchronous API. `balance()` returns the purchase limit in yen. `history()` lists the current betting day's receipt categories, numbers and times. Check the official screen for individual selections.
-
-### 3. Submit a reviewed order
-
-**For security, fund your account yourself through JRA's official site before purchasing.** [PayPay deposits](https://www.jra.go.jp/dento/soku/paypay.html) require a smartphone. KeibaScraper cannot deposit funds. Check your purchase limit with `pat.balance()` before submitting an order.
-
-**`purchase()` places a real order without another prompt. Accepted purchases cannot be cancelled or changed.** This example only defines a function. Call it only after deciding to purchase, with an order for a race today or tomorrow in Japan.
-
-```python
-def submit(credentials: dict[str, str], order: ks.PatOrder) -> ks.PatPurchase:
+try:
     with ks.PatClient(**credentials) as pat:
-        return pat.purchase(order)
+        limit_yen = pat.balance()
+        receipts = pat.history()
+except ks.PatClosedError as exc:
+    print(exc)
 ```
 
-- In notebooks, create and submit the order in separate cells. A used `PatOrder` cannot be reused, even in another session. **Recreating the order creates a new purchase opportunity.** Each call to `pat.purchase(race_id, bets)` also creates and submits a fresh order.
-- Pass an optional timezone-aware `confirm_before` to check the deadline before and after loading the public entry and just before confirmation. The client limits the final click timeout. It cannot guarantee when JRA receives the order.
-- The client checks the 16-digit ID against the public entry and verifies the venue, weekday, race number, markets, selections, stakes and total on PAT. Invalid arguments raise `ValueError`. Login failures and pre-confirmation mismatches raise `PatError`. A mismatch stops confirmation.
-- The result's `status` is `accepted` for a verified receipt number and details, `rejected` for explicit rejection of the entire order, or `unknown` for an uncertain outcome. **An `unknown` purchase may have succeeded. Check the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.** A partial cart or unverified acceptance blocks further purchases in the session.
+An explicit notice that betting is closed raises `ks.PatClosedError`. It inherits from `ks.PatError`, so existing `except ks.PatError` handlers still catch it. HTTP 403 and authentication failures raise `ks.PatError`.
+
+The context creates a private session and clears cookies and session state on exit. Use each instance once on a single thread. `balance()` returns the purchase limit in yen. `history()` lists receipt categories, numbers and times for the current betting day.
+
+### 3. Order verification
+
+**On the live service both `purchase(order)` and `purchase(race_id, bets)` raise `PatError` before any order-related requests.** The demo checks availability, runners, selections, individual stakes, totals and simulated receipts. The optional `confirm_before` deadline must be timezone-aware. An unverifiable receipt produces `unknown` and blocks resubmission. For any uncertain real purchase, consult the [official betting history](https://www.jra.go.jp/faq/pop04/1_5.html) without resubmitting.
+
+**For security, members must fund their own accounts on JRA's official site.** [PayPay deposits](https://www.jra.go.jp/dento/soku/paypay.html) require a smartphone. KeibaScraper cannot deposit funds.
 
 ### Terms and authentication
 
