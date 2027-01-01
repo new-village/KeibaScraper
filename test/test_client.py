@@ -119,6 +119,31 @@ class Calendar(unittest.TestCase):
         with self.assertRaisesRegex(ks.ParseError, "meeting links.*2026-12-13"):
             ks.race_list(2026, 12, 13)
 
+    def test_only_publication_schedule(self, req, _):
+        timetable = """<title>出馬表 開催選択　JRA</title>
+        <div id="contentsBody"><div id="main">
+        <div class="contents_header"><h2>今週の出馬表</h2></div>
+        <div id="schedule_list">
+        <div class="block_header"><div><h2>出馬表掲載スケジュール</h2></div></div>
+        <ul class="schedule"><li><span class="cap">木曜日 16時頃</span>
+        <span class="txt">土曜日開催の出馬表</span></li></ul>
+        <a href="/faq/pop02/2_2.html">FAQ</a></div></div></div>"""
+        with tempfile.TemporaryDirectory() as d, ks.Client(cache_dir=d) as client:
+            req.side_effect = [timetable, ENTRY, TODAY]
+            self.assertEqual(client.race_list(2026, 12, 13), [])
+            self.assertEqual(client.race_list(2026, 12, 13), [RID])
+        for broken in (
+            timetable.replace("今週の出馬表", "お知らせ"),
+            timetable.replace("出馬表掲載スケジュール", "お知らせ"),
+            timetable.split("<ul")[0],
+            timetable.replace("<ul", '<a data-new="pw01drl00092026050420261213/28"></a><ul'),
+            timetable.replace("<ul", '<a href="pw01drl-broken"></a><ul'),
+            timetable.replace('<div id="schedule_list">', "<div>新しい開催一覧</div>"),
+        ):
+            req.side_effect = [broken]
+            with self.subTest(page=broken), self.assertRaises(ks.ParseError):
+                ks.race_list(2026, 12, 13)
+
     def test_invalid_pages(self, req, _):
         for responses in [
             [MONTH.replace("6月", "1月")],
