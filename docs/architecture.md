@@ -31,6 +31,10 @@ For example, the SDK can fetch pre-race odds once. The caller decides whether to
 - Each `PatClient` owns a `requests.Session` separate from the public `Client`. The client disables redirects and automatic retries, checks the form, menu and purchase limit, and stops on unsupported pages. Exit clears cookies and session data. Server-side logout requirements await verification.
 - Live order submission is disabled. The order flow validates the meeting, race, availability and runners, then reads the market, selections and amounts back from each encoded line and verifies the total. An uncertain receipt results in `unknown` and prevents reuse of the order.
 
+An out-of-hours notice in EUC-JP, Shift_JIS or UTF-8, or an HTTP 403 response, stops the client before any authentication data is sent.
+
+For simulated orders, the client reads back the prepared POST body and verifies the full race ID and each selection. It passes that same request to an in-memory adapter once. Only explicit rejection of every matching line yields `rejected`. Partial or missing decisions yield `unknown`. The JSON envelope and rejection criteria used in tests await confirmation against the live protocol.
+
 ### Demo and live verification
 
 The [public PC demo](https://jra.jp/IPAT_TAIKEN/index.html) skips member authentication and creates receipts locally. The [developer checks](./../CONTRIBUTING.md#pat-checks) read the demo forms and sample JSON, use the purchase limit from the daily summary and reproduce the local receipt step. They send no credentials and do not update history. The live authentication, token updates and account queries have only been exercised with synthetic HTTP responses.

@@ -44,14 +44,14 @@ def _body(response: requests.Response) -> bytes:
 def check_landing(response: requests.Response) -> None:
     """Identify the INET-ID step, not login success. A 403 is not evidence of closure."""
     body = _body(response)
-    if any("投票受付時間外".encode(enc) in body for enc in ("cp932", "utf-8")):
+    if any("投票受付時間外".encode(enc) in body for enc in ("euc_jp", "cp932", "utf-8")):
         raise PatError("PAT is outside betting hours")
     if not re.search(rb"""name\s*=\s*["']inetid["']""", body, re.IGNORECASE):
         raise PatError("Unrecognized PAT landing page")
 
 
 def read(response: requests.Response) -> dict[str, object]:
-    """Decode the sample response, including an optional UTF-8 BOM. Never echo it."""
+    """Decode the PAT response, including an optional UTF-8 BOM. Never echo it."""
     try:
         data = json.loads(_body(response).decode("utf-8-sig"), object_pairs_hook=_unique)
         if isinstance(data, dict) and data.get("erc") == "000":
@@ -197,11 +197,27 @@ def lines(order: PatPurchase) -> list[str]:
     return result
 
 
+def check_body(body: object, order: PatPurchase) -> None:
+    """Check the serialized order, including the full race ID absent from the bit fields."""
+    if isinstance(body, bytes):
+        try:
+            obj = json.loads(body, object_pairs_hook=_unique)
+            if (
+                isinstance(obj, dict)
+                and set(obj) == {"race_id", "nb", "tot"}
+                and obj["race_id"] == order["race_id"]
+            ):
+                check_cart(obj, order)
+                return
+        except (ValueError, RecursionError):
+            pass
+    raise PatError("Unverified PAT request")
+
+
 def check_cart(data: dict[str, object], order: PatPurchase) -> None:
     rows = data.get("nb")
     if (
-        data.get("erc") != "000"
-        or not isinstance(rows, list)
+        not isinstance(rows, list)
         or len(rows) != len(order["bets"])
         or int(_digits(data.get("tot"), 12)) != order["total_amount_yen"]
         or sum(b["amount_yen"] for b in order["bets"]) != order["total_amount_yen"]
@@ -232,15 +248,35 @@ def check_cart(data: dict[str, object], order: PatPurchase) -> None:
             raise PatError("PAT order mismatch")
 
 
-def accepted(data: dict[str, object], order: PatPurchase) -> str:
-    """Require the demo's complete regular-bet receipt. Never infer rejection from missing data."""
+def receipt(data: dict[str, object], order: PatPurchase) -> str | None:
+    """Only complete, matching decisions can resolve an order."""
+    if data.get("erc") != "000" or not {"ss", "ch", "uk", "rti"}.issubset(data):
+        raise PatError("Incomplete PAT response")
+    if data["ss"] is not None or data["ch"] is not None:
+        raise PatError("Changed PAT selections")
+    if data.get("sbn") == "00000":
+        # A deadline or cancellation on every matching line. No acceptance
+        # number, time or stake may contradict an explicit full rejection.
+        rows = data.get("nb")
+        expected = lines(order)
+        if (
+            data.get("tot") == "0" * 12
+            and data["uk"] is None
+            and data["rti"] is None
+            and isinstance(rows, list)
+            and len(rows) == len(expected)
+            and all(
+                isinstance(row, str) and row[:1] in {"2", "3", "A"} and row[1:] == line[1:]
+                for row, line in zip(rows, expected)
+            )
+        ):
+            return None
+        raise PatError("Unverified PAT rejection")
     check_cart(data, order)
-    if (
-        int(_digits(data.get("sbn"), 5)) != len(order["bets"])
-        or not {"ss", "ch"}.issubset(data)
-        or data.get("ss") is not None
-        or data.get("ch") is not None
-    ):
+    if int(_digits(data.get("sbn"), 5)) != len(order["bets"]):
         raise PatError("Unverified PAT receipt")
     _clock(_digits(data.get("rti"), 4))
-    return _digits(data.get("uk"), 4)
+    number = _digits(data.get("uk"), 4)
+    if number == "0000":
+        raise PatError("Missing PAT receipt number")
+    return number

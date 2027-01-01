@@ -3,7 +3,7 @@
 import json
 import unittest
 from contextlib import ExitStack
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
 from itertools import combinations, combinations_with_replacement, permutations
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -39,7 +39,7 @@ class DataTests(unittest.TestCase):
         response.status_code = 200
         response._content = b'<input name="inetid">'
         pat.check_landing(response)
-        for encoding in ("cp932", "utf-8"):
+        for encoding in ("euc_jp", "cp932", "utf-8"):
             response._content = "ただいまの時間は投票受付時間外です。".encode(encoding)
             with self.assertRaisesRegex(ks.PatError, "outside"):
                 pat.check_landing(response)
@@ -224,6 +224,22 @@ class HttpFlowTests(unittest.TestCase):
         self.step = 0
 
     def reply(self, request, **kwargs):
+        if request.url == "https://test.invalid/order":
+            self.assertEqual(request.method, "POST")
+            self.assertNotIn("Cookie", request.headers)
+            self.orders.append((json.loads(request.body), kwargs["timeout"]))
+            self.events.append("submit")
+            item = self.receipt
+            if isinstance(item, Exception):
+                raise item
+            if isinstance(item, int):
+                result = response(b"", item)
+                result.headers["Location"] = "https://example.invalid/"
+            else:
+                result = response(json.dumps(item).encode())
+            result.url = request.url
+            result.request = request
+            return result
         self.assertTrue(request.url.startswith(ORIGIN))
         self.assertFalse(urlsplit(request.url).query)
         self.assertNotIn("Authorization", request.headers)
@@ -299,9 +315,7 @@ class HttpFlowTests(unittest.TestCase):
         self.assertFalse(connection._state)
         self.assertFalse(connection.http.cookies)
         with self.assertRaises(ks.PatError):
-            connection.submit({}, None)
-        with self.assertRaises(ks.PatError):
-            connection.review({})
+            connection.confirm(ks.PatOrder(RID, [WIN])._claim(), timeout=None)
 
     def test_empty_navigation_placeholders_do_not_mask_member_values(self):
         self.served["member"] = (
@@ -309,6 +323,15 @@ class HttpFlowTests(unittest.TestCase):
         )
         with client() as session:
             self.assertEqual(session.balance(), 2500)
+
+    def test_closed_notice_wins_over_login_link_and_preserves_no_credentials(self):
+        notice = "ただいまの時間は投票受付時間外です。".encode("euc_jp")
+        self.served["first"] = b"<div>" + notice + b"</div>" + LANDING
+        obj = client()
+        with self.assertRaisesRegex(ks.PatError, "outside betting hours"), obj:
+            self.fail("No login when closed")
+        self.assertEqual(self.events, ["first"])
+        self.assertIsNone(obj._credentials)
 
     def test_auth_stops_at_unknown_or_failed_stage(self):
         for name, replacement in (
@@ -349,50 +372,124 @@ class HttpFlowTests(unittest.TestCase):
             self.assertEqual(self.events.count("3001"), 1)
 
     def simulate(self):
-        self.stack.enter_context(patch.object(Desktop, "can_submit", True))
-        self.review = self.stack.enter_context(
-            patch.object(Desktop, "review", side_effect=lambda cart: cart)
-        )
-        self.submit = self.stack.enter_context(patch.object(Desktop, "submit", return_value=ACCEPTED))
+        reply = self.reply
+
+        class Adapter(requests.adapters.BaseAdapter):
+            def send(self, request, **kwargs):
+                return reply(request, **kwargs)
+
+            def close(self):
+                pass
+
+        class Simulated(Desktop):
+            order_url = "https://test.invalid/order"
+
+            def __init__(self, stack):
+                super().__init__(stack)
+                self.http.mount(self.order_url, Adapter())
+
+        self.stack.enter_context(patch("keibascraper.pat.Desktop", Simulated))
+        self.orders = []
+        self.receipt = ACCEPTED
+
+    def test_simulation_never_falls_back_to_the_network(self):
+        self.simulate()
+        with client() as session:
+            page = session._active()
+            del page.http.adapters[page.order_url]
+            with self.assertRaisesRegex(ks.PatError, "disabled"):
+                session.purchase(RID, [WIN])
+            page.http.mount(page.order_url, requests.adapters.HTTPAdapter())
+            with self.assertRaisesRegex(ks.PatError, "disabled"):
+                session.purchase(RID, [WIN])
+        self.assertNotIn("1004", self.events)
+        self.assertEqual(self.orders, [])
 
     def test_full_review_and_receipt(self):
         self.simulate()
-        with client() as session:
-            result = session.purchase(RID, [WIN])
+        now = datetime.now(timezone.utc)
+        with client() as session, patch("keibascraper.pat._now", return_value=now):
+            result = session.purchase(RID, [WIN], confirm_before=now + timedelta(milliseconds=300))
             self.assertEqual(result["status"], "accepted")
             self.assertEqual(result["receipt_number"], session.history()[0]["receipt_number"])
-        self.review.assert_called_once_with(CART)
-        self.submit.assert_called_once_with({"nb": [LINE], "tot": "000000000100"}, None)
-        self.assertEqual(self.events[-3:], ["1004", "4002", "3001"])
+            with self.assertRaises(ks.PatError):
+                session._active().confirm(result, timeout=None)
+        self.assertEqual(self.orders, [({"race_id": RID, "nb": [LINE], "tot": "000000000100"}, 0.3)])
+        self.assertEqual(self.events[-4:], ["1004", "4002", "submit", "3001"])
 
     def test_mixed_order(self):
         self.simulate()
         rows = [LINE, "100015B107800010000200000002"]
-        self.submit.return_value = dict(ACCEPTED, nb=rows, tot="000000000300", sbn="00002")
+        self.receipt = dict(ACCEPTED, nb=rows, tot="000000000300", sbn="00002")
         trio = ks.PatBet(bet_type="trio", numbers=(3, 1, 2), amount_yen=200)
         with client() as session:
             result = session.purchase(ks.PatOrder(RID, [WIN, trio]))
             self.assertEqual(result["status"], "accepted")
             self.assertEqual(result["total_amount_yen"], 300)
-        self.submit.assert_called_once_with({"nb": rows, "tot": "000000000300"}, None)
+        self.assertEqual(self.orders, [({"race_id": RID, "nb": rows, "tot": "000000000300"}, 10)])
 
     def test_mismatch_never_confirmed(self):
         self.simulate()
+        original = requests.Session.prepare_request
+
+        def corrupt(http, draft):
+            request = original(http, draft)
+            if draft.url == "https://test.invalid/order":
+                payload = json.loads(request.body)
+                request.body = (
+                    change if isinstance(change, bytes) else json.dumps(dict(payload, **change)).encode()
+                )
+                checked.append(request)
+            return request
+
         for change in (
+            b"invalid",
+            b'{"tot":"100","tot":"100"}',
+            {"unexpected": 0},
+            {"race_id": "2025052505021211"},
             {"nb": []},
             {"nb": [LINE, LINE]},
             {"tot": None},
             {"tot": "000000000200"},
             *({"nb": [LINE[:i] + "F" + LINE[i + 1 :]]} for i in range(len(LINE))),
         ):
-            self.review.reset_mock()
-            self.review.side_effect = None
-            self.review.return_value = dict(CART, **change)
-            with self.subTest(change=change), client() as session:
+            checked = []
+            with (
+                self.subTest(change=change),
+                client() as session,
+                patch.object(requests.Session, "prepare_request", corrupt),
+            ):
                 with self.assertRaises(ks.PatError):
                     session.purchase(RID, [WIN])
-                self.review.assert_called_once()
-                self.submit.assert_not_called()
+                self.assertEqual(len(checked), 1)
+                self.assertFalse(self.orders)
+
+    def test_full_rejection_requires_all_matching_rows(self):
+        self.simulate()
+        for flag in "23A":
+            self.receipt = dict(
+                ACCEPTED, nb=[flag + LINE[1:]], tot="0" * 12, sbn="00000", uk=None, rti=None
+            )
+            with client() as session:
+                result = session.purchase(RID, [WIN])
+                self.assertEqual(result["status"], "rejected")
+                self.assertIsNone(result["receipt_number"])
+                with self.assertRaises(ks.PatError):
+                    session.purchase(RID, [WIN])
+        self.assertEqual(len(self.orders), 3)
+
+    def test_partial_rejection_is_unknown(self):
+        self.simulate()
+        second = "100015B107800010000200000002"
+        self.receipt = dict(
+            ACCEPTED, nb=[LINE, "2" + second[1:]], tot="0" * 12, sbn="00000", uk=None, rti=None
+        )
+        trio = ks.PatBet(bet_type="trio", numbers=(3, 1, 2), amount_yen=200)
+        with client() as session:
+            self.assertEqual(session.purchase(RID, [WIN, trio])["status"], "unknown")
+            with self.assertRaises(ks.PatError):
+                session.purchase(RID, [WIN, trio])
+        self.assertEqual(len(self.orders), 1)
 
     def test_uncertain_confirmation_never_retried(self):
         self.simulate()
@@ -407,24 +504,35 @@ class HttpFlowTests(unittest.TestCase):
                     {"tot": "000000000200"},
                     {"rti": "2500"},
                     {"uk": None},
+                    {"uk": "0000"},
                     {"ss": ["error"]},
                     {"ch": ["changed"]},
+                    {
+                        "nb": ["2" + LINE[1:-1] + "2"],
+                        "tot": "0" * 12,
+                        "sbn": "00000",
+                        "uk": None,
+                        "rti": None,
+                    },
+                    {"nb": ["8" + LINE[1:]]},
                 )
             ),
             requests.Timeout(),
+            307,
+            503,
             None,
             False,
         ):
-            self.submit.reset_mock()
-            self.submit.side_effect = [raw]
+            self.orders.clear()
+            self.receipt = raw
             with self.subTest(reply=raw), client() as session:
                 order = ks.PatOrder(RID, [WIN])
                 result = session.purchase(order)
-                self.assertEqual(result["status"], "rejected" if raw is False else "unknown")
+                self.assertEqual(result["status"], "unknown")
                 self.assertIsNone(result["receipt_number"])
                 with self.assertRaises(ks.PatError):
                     session.purchase(RID, [WIN])
                 self.assertEqual(len(session.history()), 1)
             with client() as another, self.assertRaises(ks.PatError):
                 another.purchase(order)
-            self.submit.assert_called_once()
+            self.assertEqual(len(self.orders), 1)

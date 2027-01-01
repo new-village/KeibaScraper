@@ -30,7 +30,10 @@ repository. The runner serves selected files over loopback. Alternatively,
 `python -m checks.pat_demo --online` reads only public demo resources via GET.
 Both runs use the library's account queries, order validation and receipt
 checks. The demo skips authentication and generates receipts locally. The
-runner reproduces that step in Python. Neither mode tests a live submission.
+runner reproduces that step in Python. It reads back the prepared POST body
+and sends it once to an in-memory adapter. A missing adapter stops the order.
+The simulated JSON envelope and rejection cases are test contracts. The demo
+does not expose the live wire format.
 
 ### Authorized read-only checks
 
@@ -40,6 +43,7 @@ This separate command contacts the live site. It prints only status messages
 and performs no transactions. Live purchases are disabled in this branch.
 Use the same home directory for every check. The command locks a one-byte
 counter at `~/.keibascraper-pat-attempts` before checking availability.
+A closed notice (including EUC-JP) or access denial stops before authentication.
 Interrupted or uncertain logins count as failures. Review the cause after
 one failure and stop after two consecutive failures. Do not clear the
 counter or switch hosts to continue testing.

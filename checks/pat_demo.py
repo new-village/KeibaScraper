@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -81,12 +82,50 @@ def saved(root: Path) -> Iterator[str]:
             worker.join()
 
 
+class ReceiptAdapter(requests.adapters.BaseAdapter):
+    """The demo produces its receipt locally. This adapter never opens a socket."""
+
+    def __init__(self, receipt: str, clock: str) -> None:
+        self.receipt = receipt
+        self.clock = clock
+        self.count = 0
+
+    def send(
+        self, request: requests.PreparedRequest, *args: object, **kwargs: object
+    ) -> requests.Response:
+        _check(request.method == "POST" and request.url == Demo.order_url)
+        if not isinstance(request.body, bytes):
+            raise ks.PatError("Missing demo order")
+        order = json.loads(request.body)
+        _check(order["race_id"] == RID)
+        rows = order["nb"]
+        total = sum(int(row[24:], 16) * 100 for row in rows)
+        reply = {
+            "nb": rows,
+            "tot": f"{total:012d}",
+            "erc": "000",
+            "uk": self.receipt,
+            "rti": self.clock,
+            "sbn": f"{len(rows):05d}",
+            "ss": None,
+            "ch": None,
+        }
+        self.count += 1
+        result = requests.Response()
+        result.url = str(request.url)
+        result.status_code = 200
+        result._content = json.dumps(reply).encode()
+        return result
+
+    def close(self) -> None:
+        pass
+
+
 class Demo(Desktop):
-    can_submit = True
+    order_url = "https://demo.invalid/receipt"
     base: str
     receipt: str
     clock: str
-    reviewed: dict[str, object] | None = None
     count = 0
 
     def _request(
@@ -130,6 +169,8 @@ class Demo(Desktop):
         ):
             raise ks.PatError("Unrecognized local demo receipt generator")
         self.receipt, self.clock = result.groups()
+        self.adapter = ReceiptAdapter(self.receipt, self.clock)
+        self.http.mount(self.order_url, self.adapter)
         self._verify_menu()
 
     def query(self, operation: str, **params: str) -> dict[str, object]:
@@ -148,27 +189,6 @@ class Demo(Desktop):
 
     def check_entry(self, rid: str) -> None:
         _check(rid == RID)
-
-    def review(self, cart: dict[str, object]) -> dict[str, object]:
-        self.reviewed = cart
-        return cart
-
-    def submit(self, cart: dict[str, object], timeout: int | None) -> dict[str, object]:
-        # Equivalent to the demo's local success path for regular single selections.
-        _check(self.reviewed == {"erc": "000", **cart})
-        self.reviewed = None
-        rows = cart["nb"]
-        if not isinstance(rows, list):
-            raise ks.PatError("Missing demo rows")
-        return dict(
-            cart,
-            erc="000",
-            uk=self.receipt,
-            rti=self.clock,
-            sbn=str(len(rows)).zfill(5),
-            ss=None,
-            ch=None,
-        )
 
 
 class DemoClient(ks.PatClient):
@@ -206,11 +226,12 @@ def verify(base: str) -> None:
             all(r["status"] == "accepted" and r["receipt_number"] == pat.demo.receipt for r in results)
         )
         _check([r["total_amount_yen"] for r in results] == [800, 100])
+        _check(pat.demo.adapter.count == 2)
         _check(pat.demo.count == before + 4)  # Only guide and card for each order.
         _check(pat.balance() == limit and pat.history() == history)
     _check(not pat.demo.http.cookies and pat._credentials is None)
     print(
-        f"Demo OK. {pat.demo.count} GETs, 0 POSTs, {limit} yen, {len(history)} receipts, matching detail."
+        f"Demo OK. {pat.demo.count} GETs, 2 in-memory POSTs, 0 network POSTs, {limit} yen, {len(history)} receipts, matching detail."
     )
     print("Both purchase signatures passed. Eight markets, simulated receipts only, unchanged history.")
 

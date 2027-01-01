@@ -9,7 +9,6 @@ import re
 from contextlib import ExitStack
 from datetime import datetime
 from html.parser import HTMLParser
-from typing import Literal
 from urllib.parse import urlencode, urljoin
 
 import requests
@@ -93,7 +92,7 @@ def _token(value: object, width: int) -> str:
 def landing(response: requests.Response, expected: str, method: str) -> None:
     data.check_landing(response)
     text = response.content.decode("cp932", errors="replace")
-    _require(_var(text, "URL") == expected)
+    _require(urljoin(ORIGIN, _var(text, "URL")) == urljoin(ORIGIN, expected))
     _require(
         bool(re.search(r"""<form\b[^>]*\bmethod=["']""" + method + r"""["']""", text, re.IGNORECASE))
     )
@@ -102,7 +101,9 @@ def landing(response: requests.Response, expected: str, method: str) -> None:
 class Desktop:
     """One client, one fresh cookie jar. No redirects, automatic retries or third-party URLs."""
 
-    can_submit = False
+    # The demo exposes order records but no live submission contract.
+    # An offline transport may supply a destination for those records.
+    order_url: str | None = None
     login_error = "PAT login failed before entering the INET-ID"
 
     def __init__(self, stack: ExitStack) -> None:
@@ -113,10 +114,12 @@ class Desktop:
         self.http.verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or True
         self.http.headers.update({"Accept-Language": "ja", "Cache-Control": "no-store"})
         self._state: dict[str, str] = {}
+        self._pending: requests.PreparedRequest | None = None
         self._landing: requests.Response | None = None
         stack.callback(self.clear)
 
     def clear(self) -> None:
+        self._pending = None
         self._state.clear()
         self._landing = None
         self.http.cookies.clear()
@@ -147,8 +150,13 @@ class Desktop:
         return response
 
     def preflight(self) -> None:
-        response = self._request("")
-        landing(response, _MEMBER, "post")
+        try:
+            response = self._request("")
+            landing(response, _MEMBER, "post")
+        except PatError as error:
+            # Only the fixed errors from the public preflight may cross this boundary.
+            self.login_error = str(error)
+            raise
         self._landing = response
 
     def _member(self, inet_id: str) -> MemberForm:
@@ -239,31 +247,41 @@ class Desktop:
         with Client(retries=0) as public:
             public.load("entry", rid)
 
+    @property
+    def can_submit(self) -> bool:
+        # Never allow the default network adapter to handle a simulated order.
+        return (
+            self.order_url is not None
+            and self.order_url in self.http.adapters
+            and not isinstance(self.http.get_adapter(self.order_url), requests.adapters.HTTPAdapter)
+        )
+
     def prepare(self, order: PatPurchase) -> None:
+        _require(self._pending is None and self.can_submit and not _debugging())
         rid = order["race_id"]
         guide = self.query("1004", reqc="0")
         card = self.query("4002", tr=data.card_key(guide, rid))
         data.check_guide(guide, rid, data.racecard(card), order["bets"])
-        cart: dict[str, object] = {
-            "erc": "000",
-            "nb": data.lines(order),
-            "tot": str(order["total_amount_yen"]).zfill(12),
-        }
-        data.check_cart(self.review(cart), order)
-
-    def review(self, cart: dict[str, object]) -> dict[str, object]:
-        # No verified live cart or purchase protocol. Stop BEFORE confirmation.
-        raise PatError("Live PAT confirmation unavailable")
+        cart = {"race_id": rid, "nb": data.lines(order), "tot": f"{order['total_amount_yen']:012d}"}
+        request = self.http.prepare_request(requests.Request("POST", self.order_url, json=cart))
+        _require(request.method == "POST" and request.url == self.order_url)
+        data.check_body(request.body, order)
+        self._pending = request
 
     def confirm(self, order: PatPurchase, *, timeout: int | None) -> str | None:
-        cart: dict[str, object] = {
-            "nb": data.lines(order),
-            "tot": str(order["total_amount_yen"]).zfill(12),
-        }
-        reply = self.submit(cart, timeout)
-        if reply is False:  # Reserved for explicit rejection of every selection.
-            return None
-        return data.accepted(reply, order)
-
-    def submit(self, cart: dict[str, object], timeout: int | None) -> dict[str, object] | Literal[False]:
-        raise PatError("Live PAT submission unavailable")
+        # Consume once, even on a lost reply. Never re-encode the reviewed request.
+        request, self._pending = self._pending, None
+        if (
+            request is None
+            or not self.can_submit
+            or request.method != "POST"
+            or request.url != self.order_url
+            or _debugging()
+        ):
+            raise PatError("No verified PAT order")
+        data.check_body(request.body, order)
+        response = self.http.send(
+            request, allow_redirects=False, timeout=10 if timeout is None else timeout / 1000
+        )
+        _require(response.url == request.url)
+        return data.receipt(data.read(response), order)

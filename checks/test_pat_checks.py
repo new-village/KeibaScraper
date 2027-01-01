@@ -85,7 +85,7 @@ class LoginGuardTests(unittest.TestCase):
 
     def test_closed_denied_and_two_failures(self):
         flow, run = self.read_only()
-        for reply, message in [(403, "denied"), ("投票受付時間外".encode("cp932"), "outside")]:
+        for reply, message in [(403, "denied"), ("投票受付時間外".encode("euc_jp"), "outside")]:
             with patch.dict(flow.served, first=reply):
                 self.assertIn(message, run()[1])
         self.assertEqual(flow.events, ["first", "first"])
